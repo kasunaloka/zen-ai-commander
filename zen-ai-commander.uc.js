@@ -133,7 +133,7 @@
     "2. Check the open tabs list in context before referencing tab indices.",
     "3. When asked to open multiple tabs (e.g., 'YouTube tabs 5k open karanna'), call open_tabs with url and count.",
     "4. When asked to summarize the active tab, a specific tab, or a folder, call read_tab_content or read_folder_content first, then write a crisp Markdown summary.",
-    "5. When grouping tabs with group_tabs, pick a short folder name, a hex color (#A8BCFF, #FFB078, #8AEB82, #FF8989, #CC96FC, #80DDE2, #FFDC72), and a matching icon id from: folder, home, briefcase, code, chat, star, heart, gamepad, music, video, book, cart, globe, bolt, flame, shield, rocket, terminal, sparkles, bookmark.",
+    "5. When grouping tabs with group_tabs or open_tabs(groupName), ALWAYS pick a short folder name, a hex color (#A8BCFF, #FFB078, #8AEB82, #FF8989, #CC96FC, #80DDE2, #FFDC72), and a matching icon id from: folder, home, briefcase, code, chat, star, heart, gamepad, music, video, book, cart, globe, bolt, flame, shield, rocket, sparkles, pin, coffee, terminal, bookmark, mail, cloud, database, cpu, palette, camera, headphones, tv, dollar, map, users, wrench, tree, leaf, sun, moon, mountain, droplet, flower.",
     "6. Never invent page contents if reading failed — state clearly what could not be read.",
     "7. If the user message has an [Attached context] block, those tabs/folders are the target of the request. Read them with tools when you need their content.",
     "8. A [Note] at the start of a user message describes actions the user undid manually; trust the fresh browser context over earlier tool results."
