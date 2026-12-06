@@ -1471,7 +1471,6 @@
   let historyIndex = -1;
   let historyDraft = "";
   let lastEscTime = 0;
-  let panelPos = { x: 0, y: 0, customOffsetX: null, customOffsetY: null };
 
   function showToast(message, tone = "info") {
     if (!toastEl) return;
@@ -1600,27 +1599,19 @@
     return Math.min(target, Math.round(window.outerWidth * 0.92));
   }
 
-  function getDefaultPanelY() {
-    return Math.round(window.screenY + Math.max(64, Math.min(118, window.outerHeight * 0.12)));
-  }
-
-  function movePanelSafe(x, y) {
-    panelPos.x = Math.round(x);
-    panelPos.y = Math.round(y);
-    if (panel?.state === "open" && typeof panel.moveTo === "function") {
-      try {
-        panel.moveTo(panelPos.x, panelPos.y);
-      } catch {}
-    }
-  }
-
-  function recenterPanel(uiSizeOverride = null, resetY = false) {
+  function getCenteredPanelCoords(uiSizeOverride = null) {
     const w = getEffectivePanelWidth(uiSizeOverride);
     const x = Math.round(window.screenX + Math.max(16, (window.outerWidth - w) / 2));
-    const y = resetY || !panelPos.y ? getDefaultPanelY() : panelPos.y;
-    panelPos.customOffsetX = null;
-    if (resetY) panelPos.customOffsetY = null;
-    movePanelSafe(x, y);
+    const y = Math.round(window.screenY + 24);
+    return { x, y };
+  }
+
+  function recenterPanel(uiSizeOverride = null) {
+    if (panel?.state !== "open" || typeof panel.moveTo !== "function") return;
+    const { x, y } = getCenteredPanelCoords(uiSizeOverride);
+    try {
+      panel.moveTo(x, y);
+    } catch {}
   }
 
   function toggleExpanded(force) {
@@ -1630,9 +1621,7 @@
       expandBtn.replaceChildren(icon(isExpanded ? "shrink" : "expand", 13));
       expandBtn.title = isExpanded ? "Compact view" : "Expand view";
     }
-    if (panel?.state === "open") {
-      recenterPanel(viewMode === "settings" ? selectedUiSize : null);
-    }
+    recenterPanel(viewMode === "settings" ? selectedUiSize : null);
   }
 
   // ---------------- Context Attachment Chips (@-mentions) ----------------
@@ -2813,38 +2802,6 @@
     headerActions.append(newChatBtn, expandBtn, gearBtn, closeBtn);
     header.append(brand, headerActions);
 
-    // Drag header to move panel anywhere; double-click header to re-center
-    header.addEventListener("mousedown", (e) => {
-      if (e.button !== 0 || e.target.closest?.("button")) return;
-      e.preventDefault();
-      const startMouseX = e.screenX;
-      const startMouseY = e.screenY;
-      const startX = panelPos.x;
-      const startY = panelPos.y;
-      shell.classList.add("zac-dragging");
-
-      const onMove = (ev) => {
-        const nx = startX + (ev.screenX - startMouseX);
-        const ny = startY + (ev.screenY - startMouseY);
-        movePanelSafe(nx, ny);
-        panelPos.customOffsetX = nx - window.screenX;
-        panelPos.customOffsetY = ny - window.screenY;
-      };
-      const onUp = () => {
-        shell.classList.remove("zac-dragging");
-        window.removeEventListener("mousemove", onMove, true);
-        window.removeEventListener("mouseup", onUp, true);
-      };
-      window.addEventListener("mousemove", onMove, true);
-      window.addEventListener("mouseup", onUp, true);
-    });
-
-    header.addEventListener("dblclick", (e) => {
-      if (e.target.closest?.("button")) return;
-      recenterPanel(viewMode === "settings" ? selectedUiSize : null, true);
-      showToast("Window centered");
-    });
-
     // ---- View 1: Calm Centered Home (matches New Chat card + pill actions + minimal list) ----
     homeView = make("div", { class: "zac-home" });
 
@@ -3310,20 +3267,7 @@
       return;
     }
 
-    const panelWidth = getEffectivePanelWidth();
-    let x;
-    let y;
-    if (panelPos.customOffsetX !== null && panelPos.customOffsetY !== null) {
-      const maxX = Math.max(16, window.outerWidth - 120);
-      const maxY = Math.max(40, window.outerHeight - 120);
-      x = Math.round(window.screenX + Math.max(0, Math.min(maxX, panelPos.customOffsetX)));
-      y = Math.round(window.screenY + Math.max(0, Math.min(maxY, panelPos.customOffsetY)));
-    } else {
-      x = Math.round(window.screenX + Math.max(16, (window.outerWidth - panelWidth) / 2));
-      y = getDefaultPanelY();
-    }
-    panelPos.x = x;
-    panelPos.y = y;
+    const { x, y } = getCenteredPanelCoords();
     panel.openPopupAtScreen(x, y, false);
   }
 
@@ -3379,6 +3323,10 @@
         openCommander();
       }
     }, true);
+
+    window.addEventListener("resize", () => {
+      if (panel?.state === "open") recenterPanel(viewMode === "settings" ? selectedUiSize : null);
+    });
 
     gBrowser.tabContainer?.addEventListener("TabSelect", () => {
       if (panel?.state === "open") {

@@ -122,16 +122,7 @@
   padding: 14px 16px 12px 20px;
   border-bottom: 1px solid var(--zac-border);
   background: var(--zac-card);
-  cursor: grab;
   user-select: none;
-}
-
-.zac-shell.zac-dragging .zac-header {
-  cursor: grabbing;
-}
-
-.zac-shell.zac-dragging {
-  transition: none;
 }
 
 .zac-brand {
