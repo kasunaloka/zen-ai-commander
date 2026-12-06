@@ -1471,6 +1471,7 @@
   let historyIndex = -1;
   let historyDraft = "";
   let lastEscTime = 0;
+  let panelPos = { x: 0, y: 0, offsetX: null, offsetY: null };
 
   function showToast(message, tone = "info") {
     if (!toastEl) return;
@@ -1599,19 +1600,44 @@
     return Math.min(target, Math.round(window.outerWidth * 0.92));
   }
 
+  function clampToBrowserWindow(x, y, uiSizeOverride = null) {
+    const pad = 12;
+    const w = shell?.offsetWidth || getEffectivePanelWidth(uiSizeOverride);
+    const h = shell?.offsetHeight || Math.min(540, Math.round(window.outerHeight * 0.72));
+    const minX = window.screenX + pad;
+    const maxX = Math.max(minX, window.screenX + window.outerWidth - w - pad);
+    const minY = window.screenY + pad;
+    const maxY = Math.max(minY, window.screenY + window.outerHeight - h - pad);
+    return {
+      x: Math.round(Math.max(minX, Math.min(maxX, x))),
+      y: Math.round(Math.max(minY, Math.min(maxY, y)))
+    };
+  }
+
   function getCenteredPanelCoords(uiSizeOverride = null) {
     const w = getEffectivePanelWidth(uiSizeOverride);
-    const x = Math.round(window.screenX + Math.max(16, (window.outerWidth - w) / 2));
+    const x = Math.round(window.screenX + Math.max(12, (window.outerWidth - w) / 2));
     const y = Math.round(window.screenY + 24);
-    return { x, y };
+    return clampToBrowserWindow(x, y, uiSizeOverride);
+  }
+
+  function movePanelClamped(x, y, uiSizeOverride = null) {
+    const pos = clampToBrowserWindow(x, y, uiSizeOverride);
+    panelPos.x = pos.x;
+    panelPos.y = pos.y;
+    if (panel?.state === "open" && typeof panel.moveTo === "function") {
+      try {
+        panel.moveTo(pos.x, pos.y);
+      } catch {}
+    }
+    return pos;
   }
 
   function recenterPanel(uiSizeOverride = null) {
-    if (panel?.state !== "open" || typeof panel.moveTo !== "function") return;
     const { x, y } = getCenteredPanelCoords(uiSizeOverride);
-    try {
-      panel.moveTo(x, y);
-    } catch {}
+    panelPos.offsetX = null;
+    panelPos.offsetY = null;
+    movePanelClamped(x, y, uiSizeOverride);
   }
 
   function toggleExpanded(force) {
@@ -2800,7 +2826,42 @@
     closeBtn.addEventListener("click", () => panel.hidePopup());
 
     headerActions.append(newChatBtn, expandBtn, gearBtn, closeBtn);
-    header.append(brand, headerActions);
+    const dragPill = make("div", { class: "zac-drag-pill", title: "Drag to move inside Zen · Double-click to center" });
+    header.append(dragPill, brand, headerActions);
+
+    // Drag header to move strictly inside Zen Browser window; double-click to re-center
+    header.addEventListener("mousedown", (e) => {
+      if (e.button !== 0 || e.target.closest?.("button")) return;
+      e.preventDefault();
+      const startMouseX = e.screenX;
+      const startMouseY = e.screenY;
+      const startX = panelPos.x;
+      const startY = panelPos.y;
+      shell.classList.add("zac-dragging");
+
+      const onMove = (ev) => {
+        const pos = movePanelClamped(
+          startX + (ev.screenX - startMouseX),
+          startY + (ev.screenY - startMouseY),
+          viewMode === "settings" ? selectedUiSize : null
+        );
+        panelPos.offsetX = pos.x - window.screenX;
+        panelPos.offsetY = pos.y - window.screenY;
+      };
+      const onUp = () => {
+        shell.classList.remove("zac-dragging");
+        window.removeEventListener("mousemove", onMove, true);
+        window.removeEventListener("mouseup", onUp, true);
+      };
+      window.addEventListener("mousemove", onMove, true);
+      window.addEventListener("mouseup", onUp, true);
+    });
+
+    header.addEventListener("dblclick", (e) => {
+      if (e.target.closest?.("button")) return;
+      recenterPanel(viewMode === "settings" ? selectedUiSize : null);
+      showToast("Centered");
+    });
 
     // ---- View 1: Calm Centered Home (matches New Chat card + pill actions + minimal list) ----
     homeView = make("div", { class: "zac-home" });
@@ -3267,8 +3328,12 @@
       return;
     }
 
-    const { x, y } = getCenteredPanelCoords();
-    panel.openPopupAtScreen(x, y, false);
+    const pos = panelPos.offsetX !== null && panelPos.offsetY !== null
+      ? clampToBrowserWindow(window.screenX + panelPos.offsetX, window.screenY + panelPos.offsetY)
+      : getCenteredPanelCoords();
+    panelPos.x = pos.x;
+    panelPos.y = pos.y;
+    panel.openPopupAtScreen(pos.x, pos.y, false);
   }
 
   // ---------------- Shortcut & Toolbar Trigger ----------------
