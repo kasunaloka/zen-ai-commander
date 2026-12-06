@@ -4,7 +4,7 @@ A monochrome obsidian, keyboard-first agentic AI command bar for **Zen Browser**
 
 ## UI/UX & Mechanics (v0.2.0)
 
-- **Monochrome Obsidian Pill-Minimalist UI** — Matte `#141414` rounded card (`22px`), nested `#1c1c1c` panels, full-pill (`999px`) buttons, inputs, selects, and circular action controls, with pure white primary actions and high-contrast monochrome typography.
+- **Customizable Accent Color, Font Size, Icon Size & UI Size** — Pick from 9 curated swatches (including Monochrome White) or any custom hex color, adjust font size (`11px`–`17px`) and icon size (`12px`–`20px`) with live preview sliders, and switch panel width (`Compact 520px`, `Default 600px`, `Wide 720px`, `XL 860px`) directly inside Settings.
 - **Calm Centered Home → Thread → Settings** — Opens with a centered time-of-day greeting, monochrome pill quick actions, active-tab context bar (with 1-click attach pills), and recent prompts; transitions smoothly into a clean conversation thread with an **Expand / Compact (`600px` ↔ `760px`)** toggle.
 - **`/` Slash Command Palette** — Type `/` (or click `/`) for instant keyboard-navigable commands (`/summarize`, `/folder`, `/group`, `/dupes`, `/sinhala`, `/tabs`, `/model`, `/new`, `/settings`).
 - **`@` Tab & Folder Context Attachments** — Type `@` (or click `@` / the header status pill) to fuzzy-search and attach open tabs or entire Zen folders as removable pill chips inside the composer.
@@ -41,4 +41,7 @@ A monochrome obsidian, keyboard-first agentic AI command bar for **Zen Browser**
 | `extensions.zenaicommander.apiKey.<provider>` | *(empty)* | Per-provider API key (stored locally) |
 | `extensions.zenaicommander.shortcut` | `Alt+Shift+K` | Global toggle shortcut |
 | `extensions.zenaicommander.confirmThreshold` | `3` | Confirm before closing ≥ N tabs |
-| `extensions.zenaicommander.wideDefault` | `false` | Open in expanded 760px width by default |
+| `extensions.zenaicommander.accent` | `#8B7CFF` | Accent color hex (or `#F2F2F2` monochrome) |
+| `extensions.zenaicommander.fontSize` | `13` | Base UI font size in px (`11`–`17`) |
+| `extensions.zenaicommander.iconSize` | `14` | Base icon size in px (`12`–`20`) |
+| `extensions.zenaicommander.uiSize` | `default` | Panel size (`compact`, `default`, `wide`, `xl`) |

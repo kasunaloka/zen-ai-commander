@@ -17,9 +17,23 @@
   const MAX_TOOL_ROUNDS = 5;
 
   const ACCENT_PRESETS = [
-    "#8B7CFF", "#A8BCFF", "#FFB078", "#CC96FC",
-    "#8AEB82", "#F38BD1", "#FF8989", "#FFDC72", "#80DDE2"
+    { hex: "#F2F2F2", name: "Mono White" },
+    { hex: "#8B7CFF", name: "Indigo" },
+    { hex: "#60A5FA", name: "Sky Blue" },
+    { hex: "#34D399", name: "Emerald" },
+    { hex: "#FBBF24", name: "Amber" },
+    { hex: "#FB7185", name: "Rose" },
+    { hex: "#C084FC", name: "Violet" },
+    { hex: "#2DD4BF", name: "Teal" },
+    { hex: "#FB923C", name: "Tangerine" }
   ];
+
+  const UI_SIZES = {
+    compact: { label: "Compact", width: 520, maxHeight: "72vh" },
+    default: { label: "Default", width: 600, maxHeight: "78vh" },
+    wide: { label: "Wide", width: 720, maxHeight: "84vh" },
+    xl: { label: "XL", width: 860, maxHeight: "88vh" }
+  };
 
   const PROVIDERS = {
     deepseek: {
@@ -441,10 +455,13 @@
     const apiKey = getStrPref(`apiKey.${providerKey}`, "").trim();
     const shortcut = getStrPref("shortcut", "Alt+Shift+K") || "Alt+Shift+K";
     const confirmThreshold = Math.max(1, getIntPref("confirmThreshold", 3));
-    const rawAccent = getStrPref("accent", ACCENT_PRESETS[0]);
-    const accent = validHex(rawAccent) ? rawAccent.trim().toUpperCase() : ACCENT_PRESETS[0];
-    const syncFolderColor = getBoolPref("syncFolderColor", true);
-    return { providerKey, preset, baseUrl, model, apiKey, shortcut, confirmThreshold, accent, syncFolderColor };
+    const rawAccent = getStrPref("accent", ACCENT_PRESETS[1].hex);
+    const accent = validHex(rawAccent) ? rawAccent.trim().toUpperCase() : ACCENT_PRESETS[1].hex;
+    const fontSize = Math.max(11, Math.min(17, getIntPref("fontSize", 13)));
+    const iconSize = Math.max(12, Math.min(20, getIntPref("iconSize", 14)));
+    const rawUiSize = getStrPref("uiSize", "default");
+    const uiSize = UI_SIZES[rawUiSize] ? rawUiSize : "default";
+    return { providerKey, preset, baseUrl, model, apiKey, shortcut, confirmThreshold, accent, fontSize, iconSize, uiSize };
   }
 
   function hasKey(providerKey) {
@@ -1427,7 +1444,13 @@
   let testConnStatus;
   let shortcutInput;
   let thresholdInput;
-  let wideDefaultCheckbox;
+  let fontSizeInput;
+  let fontSizeVal;
+  let iconSizeInput;
+  let iconSizeVal;
+  let customColorInput;
+  let selectedAccent = ACCENT_PRESETS[1].hex;
+  let selectedUiSize = "default";
 
   // Runtime State
   let conversation = [];
@@ -1467,8 +1490,22 @@
     return "Good evening!";
   }
 
-  function applyThemeAccent() {
+  function applyThemeAccent(overrides = null) {
     if (!panel) return;
+    const cfg = getConfig();
+    const color = overrides?.accent && validHex(overrides.accent) ? overrides.accent.toUpperCase() : cfg.accent;
+    const fontSize = overrides?.fontSize ?? cfg.fontSize;
+    const iconSize = overrides?.iconSize ?? cfg.iconSize;
+    const uiSizeKey = (overrides?.uiSize && UI_SIZES[overrides.uiSize]) ? overrides.uiSize : cfg.uiSize;
+    const sizeSpec = UI_SIZES[uiSizeKey] || UI_SIZES.default;
+
+    panel.style.setProperty("--zac-accent", color);
+    panel.style.setProperty("--zac-accent-fg", getContrastColor(color));
+    panel.style.setProperty("--zac-font-size", `${fontSize}px`);
+    panel.style.setProperty("--zac-icon-scale", String((iconSize / 14).toFixed(3)));
+    panel.style.setProperty("--zac-panel-w", `${sizeSpec.width}px`);
+    panel.style.setProperty("--zac-panel-h", sizeSpec.maxHeight);
+
     const folder = gBrowser.selectedTab?.closest?.("zen-folder") || null;
     const folderName = folder ? getFolderLabel(folder) : null;
     const snap = getTabsSnapshot();
@@ -2599,7 +2636,22 @@
     if (keyToggleBtn) keyToggleBtn.replaceChildren(icon("eye", 13));
     shortcutInput.value = cfg.shortcut;
     thresholdInput.value = String(cfg.confirmThreshold);
-    if (wideDefaultCheckbox) wideDefaultCheckbox.checked = getBoolPref("wideDefault", false);
+
+    selectedAccent = cfg.accent;
+    selectedUiSize = cfg.uiSize;
+    if (customColorInput) customColorInput.value = cfg.accent;
+    if (fontSizeInput) fontSizeInput.value = String(cfg.fontSize);
+    if (fontSizeVal) fontSizeVal.textContent = `${cfg.fontSize}px`;
+    if (iconSizeInput) iconSizeInput.value = String(cfg.iconSize);
+    if (iconSizeVal) iconSizeVal.textContent = `${cfg.iconSize}px`;
+
+    panel?.querySelectorAll(".zac-swatch").forEach((sw) => {
+      sw.classList.toggle("selected", (sw.dataset.color || "").toUpperCase() === selectedAccent.toUpperCase());
+    });
+    panel?.querySelectorAll(".zac-seg-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.size === selectedUiSize);
+    });
+
     if (testConnStatus) {
       testConnStatus.textContent = "";
       testConnStatus.dataset.state = "";
@@ -2660,10 +2712,10 @@
     setStrPref(`apiKey.${prov}`, apiKeyInput.value.trim());
     setStrPref("shortcut", shortcutInput.value.trim() || "Alt+Shift+K");
     setIntPref("confirmThreshold", Math.max(1, Number(thresholdInput.value) || 3));
-    if (wideDefaultCheckbox) {
-      setBoolPref("wideDefault", wideDefaultCheckbox.checked);
-      toggleExpanded(wideDefaultCheckbox.checked);
-    }
+    setStrPref("accent", selectedAccent);
+    setIntPref("fontSize", Math.max(11, Math.min(17, Number(fontSizeInput?.value) || 13)));
+    setIntPref("iconSize", Math.max(12, Math.min(20, Number(iconSizeInput?.value) || 14)));
+    setStrPref("uiSize", selectedUiSize || "default");
 
     const toolbarBtn = document.getElementById(BUTTON_ID);
     if (toolbarBtn) toolbarBtn.setAttribute("tooltiptext", `Zen AI Commander (${getConfig().shortcut})`);
@@ -2847,17 +2899,91 @@
     testConnStatus = make("span", { class: "zac-conn-status" });
     connRow.append(testConnBtn, testConnStatus);
 
-    const toggleRow = make("label", { class: "zac-switch-row" });
-    const toggleCopy = make("div", { class: "zac-switch-copy" });
-    toggleCopy.append(
-      make("span", { class: "zac-switch-title", text: "Wide workspace layout" }),
-      make("span", { class: "zac-switch-sub", text: "Open commander expanded (760px) by default" })
-    );
-    const switchWrap = make("span", { class: "zac-switch" });
-    wideDefaultCheckbox = make("input", { class: "zac-switch-input", type: "checkbox" });
-    const switchTrack = make("span", { class: "zac-switch-track" });
-    switchWrap.append(wideDefaultCheckbox, switchTrack);
-    toggleRow.append(toggleCopy, switchWrap);
+    // ---- Appearance & Sizing Customization Card ----
+    const appearCard = make("div", { class: "zac-appear-card" });
+
+    // Accent Color Selector (Preset Swatches + Custom Color Picker)
+    const colorBlock = make("div", { class: "zac-appear-block" });
+    colorBlock.append(make("span", { class: "zac-field-label", text: "Accent Color" }));
+    const swatchRow = make("div", { class: "zac-palette" });
+
+    const previewAppearance = () => {
+      applyThemeAccent({
+        accent: selectedAccent,
+        fontSize: Number(fontSizeInput?.value) || 13,
+        iconSize: Number(iconSizeInput?.value) || 14,
+        uiSize: selectedUiSize
+      });
+    };
+
+    for (const preset of ACCENT_PRESETS) {
+      const sw = make("button", { class: "zac-swatch", type: "button", title: `${preset.name} (${preset.hex})` });
+      sw.dataset.color = preset.hex;
+      sw.style.backgroundColor = preset.hex;
+      sw.addEventListener("click", () => {
+        selectedAccent = preset.hex;
+        if (customColorInput) customColorInput.value = preset.hex;
+        swatchRow.querySelectorAll(".zac-swatch").forEach((s) => s.classList.toggle("selected", s === sw));
+        previewAppearance();
+      });
+      swatchRow.append(sw);
+    }
+
+    const customWrap = make("label", { class: "zac-color-custom", title: "Pick custom color" });
+    customColorInput = make("input", { class: "zac-color-native", type: "color", value: selectedAccent });
+    customColorInput.addEventListener("input", () => {
+      selectedAccent = customColorInput.value.toUpperCase();
+      swatchRow.querySelectorAll(".zac-swatch").forEach((s) => s.classList.remove("selected"));
+      previewAppearance();
+    });
+    customWrap.append(icon("plus", 12), customColorInput);
+    swatchRow.append(customWrap);
+    colorBlock.append(swatchRow);
+
+    // UI Size Segmented Pills
+    const uiSizeBlock = make("div", { class: "zac-appear-block" });
+    uiSizeBlock.append(make("span", { class: "zac-field-label", text: "UI / Panel Size" }));
+    const segBar = make("div", { class: "zac-seg-bar" });
+    for (const [key, spec] of Object.entries(UI_SIZES)) {
+      const seg = make("button", { class: "zac-seg-btn", type: "button", text: spec.label });
+      seg.dataset.size = key;
+      seg.title = `${spec.width}px × ${spec.maxHeight}`;
+      seg.addEventListener("click", () => {
+        selectedUiSize = key;
+        segBar.querySelectorAll(".zac-seg-btn").forEach((b) => b.classList.toggle("active", b === seg));
+        previewAppearance();
+      });
+      segBar.append(seg);
+    }
+    uiSizeBlock.append(segBar);
+
+    // Font Size & Icon Size Live Sliders (matches Payout Threshold slider aesthetic)
+    const slidersGrid = make("div", { class: "zac-sliders-grid" });
+
+    const fontBlock = make("div", { class: "zac-slider-block" });
+    const fontTop = make("div", { class: "zac-slider-top" });
+    fontSizeVal = make("span", { class: "zac-slider-val", text: "13px" });
+    fontTop.append(make("span", { class: "zac-field-label", text: "Font Size" }), fontSizeVal);
+    fontSizeInput = make("input", { class: "zac-range", type: "range", min: "11", max: "17", step: "1", value: "13" });
+    fontSizeInput.addEventListener("input", () => {
+      fontSizeVal.textContent = `${fontSizeInput.value}px`;
+      previewAppearance();
+    });
+    fontBlock.append(fontTop, fontSizeInput);
+
+    const iconBlock = make("div", { class: "zac-slider-block" });
+    const iconTop = make("div", { class: "zac-slider-top" });
+    iconSizeVal = make("span", { class: "zac-slider-val", text: "14px" });
+    iconTop.append(make("span", { class: "zac-field-label", text: "Icon Size" }), iconSizeVal);
+    iconSizeInput = make("input", { class: "zac-range", type: "range", min: "12", max: "20", step: "1", value: "14" });
+    iconSizeInput.addEventListener("input", () => {
+      iconSizeVal.textContent = `${iconSizeInput.value}px`;
+      previewAppearance();
+    });
+    iconBlock.append(iconTop, iconSizeInput);
+
+    slidersGrid.append(fontBlock, iconBlock);
+    appearCard.append(colorBlock, uiSizeBlock, slidersGrid);
 
     const setFooter = make("div", { class: "zac-settings-footer" });
     const saveBtn = make("button", { class: "zac-btn zac-btn-primary zac-btn-full", type: "button", text: "Save Settings" });
@@ -2870,7 +2996,7 @@
     });
     setFooter.append(saveBtn, cancelBtn);
 
-    settingsView.append(setTop, grid, connRow, toggleRow, setFooter);
+    settingsView.append(setTop, grid, connRow, appearCard, setFooter);
 
     // ---- Confirmation Slot ----
     confirmSlot = make("div", { class: "zac-confirm-slot" });
@@ -3060,8 +3186,6 @@
     shell.append(header, stage, composerWrap);
     panel.append(shell);
 
-    if (getBoolPref("wideDefault", false)) toggleExpanded(true);
-
     panel.addEventListener("popupshown", () => {
       applyThemeAccent();
       updateModelSelectorUI();
@@ -3118,7 +3242,9 @@
       return;
     }
 
-    const panelWidth = isExpanded ? 760 : 600;
+    const cfg = getConfig();
+    const baseW = (UI_SIZES[cfg.uiSize] || UI_SIZES.default).width;
+    const panelWidth = isExpanded ? Math.max(760, baseW) : baseW;
     const x = Math.round(window.screenX + Math.max(20, (window.outerWidth - panelWidth) / 2));
     const y = Math.round(window.screenY + Math.max(64, Math.min(118, window.outerHeight * 0.12)));
     panel.openPopupAtScreen(x, y, false);
