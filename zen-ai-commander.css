@@ -21,20 +21,32 @@
   --zac-ok: #4ade80;
   --zac-warn: #facc15;
   --zac-err: #f87171;
-  --panel-background: transparent;
-  --panel-border-color: transparent;
-  --panel-padding: 0px;
-  --panel-shadow: none;
+  --panel-background: transparent !important;
+  --panel-border-color: transparent !important;
+  --panel-border-radius: 22px !important;
+  --panel-padding: 0px !important;
+  --panel-shadow: none !important;
+  --panel-shadow-margin: 0px !important;
+  --arrowpanel-background: transparent !important;
+  --arrowpanel-border-color: transparent !important;
+  --arrowpanel-border-radius: 22px !important;
+  --arrowpanel-padding: 0px !important;
   color: var(--zac-text);
 }
 
 #zac-panel,
 #zac-panel::part(content) {
+  appearance: none !important;
+  -moz-appearance: none !important;
   background: transparent !important;
-  border: none !important;
+  background-color: transparent !important;
+  border: 0 none transparent !important;
+  border-radius: 22px !important;
   box-shadow: none !important;
+  outline: none !important;
   padding: 0 !important;
   margin: 0 !important;
+  overflow: hidden !important;
 }
 
 /* Strip Firefox/Zen Chrome native OS button, input, select & textarea styling */
@@ -108,11 +120,9 @@
   border-radius: 22px;
   background: var(--zac-card);
   border: 1px solid var(--zac-border-strong);
-  box-shadow:
-    inset 0 1px 0 var(--zac-rim),
-    0 28px 72px rgba(0, 0, 0, 0.62),
-    0 6px 18px rgba(0, 0, 0, 0.34);
+  box-shadow: inset 0 1px 0 var(--zac-rim);
   color: var(--zac-text);
+  color-scheme: dark;
   font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
   font-size: var(--zac-font-size, 13px);
   overflow: hidden;
@@ -122,10 +132,8 @@
 }
 
 .zac-shell.zac-theme-light {
-  box-shadow:
-    inset 0 1px 0 var(--zac-rim),
-    0 24px 60px rgba(0, 0, 0, 0.22),
-    0 4px 16px rgba(0, 0, 0, 0.12);
+  color-scheme: light;
+  box-shadow: inset 0 1px 0 var(--zac-rim);
 }
 
 .zac-shell.zac-dragging {
@@ -1687,18 +1695,25 @@
   width: 100%;
   height: 35px;
   padding: 0 14px;
-  border-radius: 999px;
-  border: 1px solid var(--zac-border);
-  background: var(--zac-input-bg);
-  color: var(--zac-text);
+  border-radius: 999px !important;
+  border: 1px solid var(--zac-border-strong) !important;
+  background: var(--zac-input-bg) !important;
+  background-color: var(--zac-input-bg) !important;
+  color: var(--zac-text) !important;
   font-size: 0.94em;
   transition: border-color 0.14s ease, background-color 0.14s ease;
 }
 
+#zac-panel input.zac-input::placeholder {
+  color: var(--zac-muted) !important;
+  opacity: 1 !important;
+}
+
 #zac-panel input.zac-input:focus,
 #zac-panel select.zac-input:focus {
-  border-color: color-mix(in srgb, var(--zac-accent) 55%, var(--zac-border-strong));
-  background: var(--zac-card-hover);
+  border-color: color-mix(in srgb, var(--zac-accent) 60%, var(--zac-border-strong)) !important;
+  background: var(--zac-card-hover) !important;
+  background-color: var(--zac-card-hover) !important;
 }
 
 .zac-key-wrap {
