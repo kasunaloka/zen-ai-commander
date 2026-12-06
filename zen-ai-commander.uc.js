@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name           Zen AI Commander
-// @description    shadcn/ui AI Elements command palette for Zen Browser (DeepSeek / OpenAI-compatible) with streaming, tool traces, reasoning, sources, and tab control.
+// @description    Keyboard-first agentic command bar for Zen Browser (DeepSeek / OpenAI-compatible): slash commands, @-tab attachments, live run timeline, undoable actions, streaming answers.
 // @include        main
 // ==/UserScript==
 
@@ -72,12 +72,28 @@
     }
   };
 
-  const SUGGESTIONS = [
-    { icon: "file", label: "Summarize this tab", prompt: "Summarize the currently active tab in clear bullet points." },
-    { icon: "folder", label: "Summarize folder", prompt: "Summarize all tabs inside the current folder and highlight key takeaways." },
-    { icon: "layers", label: "Auto-group tabs", prompt: "Group my ungrouped open tabs into clean Zen folders by topic with fitting colors and icons." },
-    { icon: "trash", label: "Close duplicates", prompt: "Find and close duplicate open tabs." }
+  // Slash commands. `prompt` commands are sent to the model; `action` commands run locally.
+  const COMMANDS = [
+    { id: "summarize", icon: "file", label: "Summarize this tab", sub: "Bullet-point summary of the active page", prompt: "Summarize the currently active tab in clear bullet points." },
+    { id: "folder", icon: "folder", label: "Summarize folder", sub: "Read every tab in the current Zen folder", prompt: "Summarize all tabs inside the current folder and highlight key takeaways." },
+    { id: "group", icon: "layers", label: "Auto-group tabs", sub: "Sort loose tabs into colored folders", prompt: "Group my ungrouped open tabs into clean Zen folders by topic with fitting colors and icons." },
+    { id: "dupes", icon: "trash", label: "Close duplicates", sub: "Find and close repeated tabs", prompt: "Find and close duplicate open tabs." },
+    { id: "sinhala", icon: "languages", label: "Sinhala summary", sub: "Summarize the active page in Sinhala", prompt: "Read the active tab and write a clear summary of it in Sinhala." },
+    { id: "tabs", icon: "list", label: "Tab overview", sub: "What's open, grouped by topic", prompt: "Give me a short overview of my open tabs grouped by topic, and point out any I could probably close." },
+    { id: "model", icon: "cpu", label: "Switch model", sub: "Pick a provider and model", action: "model" },
+    { id: "new", icon: "plus", label: "New chat", sub: "Clear the conversation", action: "new" },
+    { id: "settings", icon: "gear", label: "Settings", sub: "API keys, shortcut, appearance", action: "settings" }
   ];
+
+  const TOOL_ICONS = {
+    list_tabs: "list",
+    open_tabs: "plus",
+    close_tabs: "trash",
+    manage_tabs: "wrench",
+    group_tabs: "layers",
+    read_tab_content: "file",
+    read_folder_content: "folder"
+  };
 
   const SYSTEM_PROMPT = [
     "You are Zen AI Commander, an agent embedded inside Zen Browser.",
@@ -89,7 +105,9 @@
     "3. When asked to open multiple tabs (e.g., 'YouTube tabs 5k open karanna'), call open_tabs with url and count.",
     "4. When asked to summarize the active tab, a specific tab, or a folder, call read_tab_content or read_folder_content first, then write a crisp Markdown summary.",
     "5. When grouping tabs with group_tabs, pick a short folder name, a hex color (#A8BCFF, #FFB078, #8AEB82, #FF8989, #CC96FC, #80DDE2, #FFDC72), and a matching icon id from: folder, home, briefcase, code, chat, star, heart, gamepad, music, video, book, cart, globe, bolt, flame, shield, rocket, terminal, sparkles, bookmark.",
-    "6. Never invent page contents if reading failed — state clearly what could not be read."
+    "6. Never invent page contents if reading failed — state clearly what could not be read.",
+    "7. If the user message has an [Attached context] block, those tabs/folders are the target of the request. Read them with tools when you need their content.",
+    "8. A [Note] at the start of a user message describes actions the user undid manually; trust the fresh browser context over earlier tool results."
   ].join("\n");
 
   const TOOLS_SCHEMA = [
@@ -286,6 +304,80 @@
     book: [
       ["path", { d: "M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 0 4 22z" }],
       ["path", { d: "M4 5.5V22" }]
+    ],
+    plus: [
+      ["path", { d: "M12 5v14" }],
+      ["path", { d: "M5 12h14" }]
+    ],
+    list: [
+      ["path", { d: "M8 6h13M8 12h13M8 18h13" }],
+      ["path", { d: "M3 6h.01M3 12h.01M3 18h.01" }]
+    ],
+    chevronDown: [
+      ["path", { d: "m6 9 6 6 6-6" }]
+    ],
+    back: [
+      ["path", { d: "m15 18-6-6 6-6" }]
+    ],
+    undo: [
+      ["path", { d: "M9 14 4 9l5-5" }],
+      ["path", { d: "M4 9h10.5a5.5 5.5 0 0 1 0 11H11" }]
+    ],
+    pencil: [
+      ["path", { d: "M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z" }],
+      ["path", { d: "m15 5 4 4" }]
+    ],
+    expand: [
+      ["path", { d: "M15 3h6v6M9 21H3v-6" }],
+      ["path", { d: "M21 3l-7 7M3 21l7-7" }]
+    ],
+    shrink: [
+      ["path", { d: "M4 14h6v6M20 10h-6V4" }],
+      ["path", { d: "M14 10l7-7M3 21l7-7" }]
+    ],
+    history: [
+      ["path", { d: "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" }],
+      ["path", { d: "M3 3v5h5" }],
+      ["path", { d: "M12 7v5l4 2" }]
+    ],
+    languages: [
+      ["path", { d: "m5 8 6 6M4 14l6-6 2-3M2 5h12M7 2h1" }],
+      ["path", { d: "m22 22-5-10-5 10M14 18h6" }]
+    ],
+    cpu: [
+      ["rect", { x: "4", y: "4", width: "16", height: "16", rx: "2" }],
+      ["rect", { x: "9", y: "9", width: "6", height: "6", rx: "1" }],
+      ["path", { d: "M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2" }]
+    ],
+    at: [
+      ["circle", { cx: "12", cy: "12", r: "4" }],
+      ["path", { d: "M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8" }]
+    ],
+    slash: [
+      ["rect", { x: "3", y: "3", width: "18", height: "18", rx: "4" }],
+      ["path", { d: "M15 7 9 17" }]
+    ],
+    eye: [
+      ["path", { d: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" }],
+      ["circle", { cx: "12", cy: "12", r: "3" }]
+    ],
+    eyeOff: [
+      ["path", { d: "M9.88 9.88a3 3 0 1 0 4.24 4.24" }],
+      ["path", { d: "M10.73 5.08A10.4 10.4 0 0 1 12 5c7 0 10 7 10 7a13.2 13.2 0 0 1-1.67 2.68" }],
+      ["path", { d: "M6.61 6.61A13.5 13.5 0 0 0 2 12s3 7 10 7a9.7 9.7 0 0 0 5.39-1.61" }],
+      ["path", { d: "M2 2l20 20" }]
+    ],
+    arrowDown: [
+      ["path", { d: "M12 5v14" }],
+      ["path", { d: "m19 12-7 7-7-7" }]
+    ],
+    clock: [
+      ["circle", { cx: "12", cy: "12", r: "9" }],
+      ["path", { d: "M12 7v5l3 2" }]
+    ],
+    plug: [
+      ["path", { d: "M12 22v-5M9 8V2M15 8V2" }],
+      ["path", { d: "M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8z" }]
     ]
   };
 
@@ -345,13 +437,43 @@
     const preset = PROVIDERS[providerKey] || PROVIDERS.deepseek;
     const baseUrl = (getStrPref("baseUrl", preset.baseUrl) || preset.baseUrl).replace(/\/+$/, "");
     const model = getStrPref("model", preset.model) || preset.model;
-    const apiKey = getStrPref("apiKey", "").trim();
+    // Keys are stored per provider so switching models never sends one provider's key to another.
+    const apiKey = getStrPref(`apiKey.${providerKey}`, "").trim();
     const shortcut = getStrPref("shortcut", "Alt+Shift+K") || "Alt+Shift+K";
     const confirmThreshold = Math.max(1, getIntPref("confirmThreshold", 3));
     const rawAccent = getStrPref("accent", ACCENT_PRESETS[0]);
     const accent = validHex(rawAccent) ? rawAccent.trim().toUpperCase() : ACCENT_PRESETS[0];
     const syncFolderColor = getBoolPref("syncFolderColor", true);
     return { providerKey, preset, baseUrl, model, apiKey, shortcut, confirmThreshold, accent, syncFolderColor };
+  }
+
+  function hasKey(providerKey) {
+    const preset = PROVIDERS[providerKey];
+    if (preset && !preset.needsKey) return true;
+    return Boolean(getStrPref(`apiKey.${providerKey}`, "").trim());
+  }
+
+  // v0.1 stored a single global key. Move it to the provider it was configured for.
+  function migrateLegacyKey() {
+    const legacy = getStrPref("apiKey", "").trim();
+    if (!legacy) return;
+    const provider = getStrPref("provider", "deepseek");
+    if (!getStrPref(`apiKey.${provider}`, "")) setStrPref(`apiKey.${provider}`, legacy);
+  }
+
+  function getRecents() {
+    try {
+      const list = JSON.parse(getStrPref("recent", "[]"));
+      return Array.isArray(list) ? list.filter((s) => typeof s === "string" && s.trim()) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function addRecent(text) {
+    const t = String(text || "").trim();
+    if (!t || t.startsWith("/")) return;
+    setStrPref("recent", JSON.stringify([t, ...getRecents().filter((r) => r !== t)].slice(0, 6)));
   }
 
   // ---------------- DOM Helpers ----------------
@@ -399,7 +521,7 @@
   // ---------------- Safe Markdown + shadcn Code Block Renderer ----------------
 
   function appendInlineMarkdown(parent, text) {
-    const regex = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+    const regex = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\(https?:\/\/[^)\s]+\)|\*[^*\s][^*]*\*)/g;
     let last = 0;
     let match;
     while ((match = regex.exec(text)) !== null) {
@@ -411,6 +533,20 @@
         parent.append(make("strong", { text: token.slice(2, -2) }));
       } else if (token.startsWith("`") && token.endsWith("`")) {
         parent.append(make("code", { class: "zac-inline-code", text: token.slice(1, -1) }));
+      } else if (token.startsWith("[")) {
+        const linkMatch = token.match(/^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/);
+        if (linkMatch) {
+          const a = make("a", { class: "zac-md-link", href: linkMatch[2], title: linkMatch[2], text: linkMatch[1] });
+          a.addEventListener("click", (e) => {
+            e.preventDefault();
+            openSingleTab(linkMatch[2], false);
+          });
+          parent.append(a);
+        } else {
+          parent.append(document.createTextNode(token));
+        }
+      } else if (token.startsWith("*") && token.endsWith("*")) {
+        parent.append(make("em", { text: token.slice(1, -1) }));
       }
       last = regex.lastIndex;
     }
@@ -467,6 +603,24 @@
         continue;
       }
 
+      if (/^\s*(?:---+|___+|\*\*\*+)\s*$/.test(line)) {
+        container.append(make("hr", { class: "zac-md-hr" }));
+        i++;
+        continue;
+      }
+
+      if (/^\s*>\s?/.test(line)) {
+        const bq = make("blockquote", { class: "zac-md-quote" });
+        const qLines = [];
+        while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
+          qLines.push(lines[i].replace(/^\s*>\s?/, "").trim());
+          i++;
+        }
+        appendInlineMarkdown(bq, qLines.join(" "));
+        container.append(bq);
+        continue;
+      }
+
       const headingMatch = line.match(/^(#{1,3})\s+(.+)$/);
       if (headingMatch) {
         const level = headingMatch[1].length;
@@ -506,6 +660,8 @@
         i < lines.length &&
         lines[i].trim() &&
         !lines[i].trim().startsWith("```") &&
+        !/^\s*(?:---+|___+|\*\*\*+)\s*$/.test(lines[i]) &&
+        !/^\s*>\s?/.test(lines[i]) &&
         !/^(#{1,3})\s+/.test(lines[i]) &&
         !/^\s*[-*•]\s+/.test(lines[i]) &&
         !/^\s*\d+[.)]\s+/.test(lines[i])
@@ -787,6 +943,22 @@
 
   // ---------------- Tool Execution Engine ----------------
 
+  // Reopen the N most recently closed tabs in this window.
+  function restoreClosedTabs(count) {
+    let restored = 0;
+    for (let i = 0; i < count; i++) {
+      try {
+        if (typeof undoCloseTab === "function") undoCloseTab();
+        else if (typeof SessionWindowUI !== "undefined") SessionWindowUI.undoCloseTab(window);
+        else SessionStore.undoCloseTab(window, 0);
+        restored++;
+      } catch {
+        break;
+      }
+    }
+    return restored;
+  }
+
   function describeToolRunning(name, args = {}) {
     switch (name) {
       case "list_tabs": return "Listing open tabs…";
@@ -859,9 +1031,10 @@
       });
 
       let groupedInto = null;
+      let openedFolder = null;
       if (args.groupName && openedTabs.length) {
-        const folder = createZenFolderForTabs(openedTabs, args.groupName, args.groupColor, args.groupIcon);
-        if (folder) groupedInto = args.groupName;
+        openedFolder = createZenFolderForTabs(openedTabs, args.groupName, args.groupColor, args.groupIcon);
+        if (openedFolder) groupedInto = args.groupName;
       }
 
       const label = groupedInto
@@ -871,7 +1044,16 @@
       return {
         summary: label,
         status: "done",
-        payload: { ok: true, openedCount: openedTabs.length, urls: capped, groupedInto }
+        payload: { ok: true, openedCount: openedTabs.length, urls: capped, groupedInto },
+        undo: () => {
+          let closed = 0;
+          for (const tab of openedTabs) {
+            if (tab && !tab.closing && tab.isConnected) {
+              try { gBrowser.removeTab(tab, { animate: true }); closed++; } catch {}
+            }
+          }
+          return closed > 0;
+        }
       };
     }
 
@@ -929,7 +1111,8 @@
       return {
         summary: `Closed ${closedTitles.length} tab${closedTitles.length === 1 ? "" : "s"}`,
         status: "done",
-        payload: { ok: true, closedCount: closedTitles.length, closedTitles }
+        payload: { ok: true, closedCount: closedTitles.length, closedTitles },
+        undo: () => restoreClosedTabs(closedTitles.length) > 0
       };
     }
 
@@ -942,22 +1125,41 @@
       }
 
       let affected = 0;
+      const touched = [];
       for (const tab of targetTabs) {
         try {
           if (action === "activate") { gBrowser.selectedTab = tab; affected++; break; }
-          if (action === "pin") { if (!tab.pinned) gBrowser.pinTab(tab); affected++; }
-          if (action === "unpin") { if (tab.pinned) gBrowser.unpinTab(tab); affected++; }
-          if (action === "mute") { if (!tab.muted) tab.toggleMuteAudio(); affected++; }
-          if (action === "unmute") { if (tab.muted) tab.toggleMuteAudio(); affected++; }
+          if (action === "pin") { if (!tab.pinned) { gBrowser.pinTab(tab); touched.push(tab); } affected++; }
+          if (action === "unpin") { if (tab.pinned) { gBrowser.unpinTab(tab); touched.push(tab); } affected++; }
+          if (action === "mute") { if (!tab.muted) { tab.toggleMuteAudio(); touched.push(tab); } affected++; }
+          if (action === "unmute") { if (tab.muted) { tab.toggleMuteAudio(); touched.push(tab); } affected++; }
           if (action === "reload") { gBrowser.reloadTab(tab); affected++; }
-          if (action === "duplicate") { gBrowser.duplicateTab(tab); affected++; }
+          if (action === "duplicate") { const dup = gBrowser.duplicateTab(tab); if (dup) touched.push(dup); affected++; }
         } catch {}
       }
+
+      const inverse = {
+        pin: (t) => t.pinned && gBrowser.unpinTab(t),
+        unpin: (t) => !t.pinned && gBrowser.pinTab(t),
+        mute: (t) => t.muted && t.toggleMuteAudio(),
+        unmute: (t) => !t.muted && t.toggleMuteAudio(),
+        duplicate: (t) => !t.closing && gBrowser.removeTab(t, { animate: true })
+      }[action];
 
       return {
         summary: `${action[0].toUpperCase() + action.slice(1)}d ${affected} tab${affected === 1 ? "" : "s"}`,
         status: "done",
-        payload: { ok: true, action, affected }
+        payload: { ok: true, action, affected },
+        undo: inverse && touched.length
+          ? () => {
+              let n = 0;
+              for (const t of touched) {
+                if (!t?.isConnected) continue;
+                try { inverse(t); n++; } catch {}
+              }
+              return n > 0;
+            }
+          : undefined
       };
     }
 
@@ -975,7 +1177,17 @@
       return {
         summary: `Grouped ${targetTabs.length} tabs → "${folderName}"`,
         status: "done",
-        payload: { ok: true, folderName, tabCount: targetTabs.length, color: args.color || null, icon: args.icon || null }
+        payload: { ok: true, folderName, tabCount: targetTabs.length, color: args.color || null, icon: args.icon || null },
+        undo: () => {
+          try {
+            if (typeof folder.ungroupTabs === "function") { folder.ungroupTabs(); return true; }
+            if (typeof gBrowser.ungroupTab === "function") {
+              for (const t of targetTabs) gBrowser.ungroupTab(t);
+              return true;
+            }
+          } catch {}
+          return false;
+        }
       };
     }
 
@@ -1175,27 +1387,76 @@
     };
   }
 
-  // ---------------- shadcn/ui AI Elements UI Components ----------------
+  // ---------------- Redesigned UI & Agentic Mechanics ----------------
 
   let panel;
+  let shell;
+  let folderPill;
+  let expandBtn;
+  let homeView;
+  let homeContextRow;
+  let recentsSection;
+  let recentsList;
+  let chatView;
+  let chatScroller;
+  let scrollDownBtn;
+  let confirmSlot;
+  let settingsView;
+  let toastEl;
+  let toastTimer = null;
+
+  // Composer & Unified Command / Mention / Model Popover
+  let composerWrap;
+  let chipsBar;
   let promptInput;
   let sendBtn;
-  let chatScroller;
-  let emptyState;
-  let confirmSlot;
-  let settingsDrawer;
+  let modelSelectorBtn;
+  let contextBadge;
+  let commandMenu;
+
+  // Settings Controls
   let providerSelect;
   let baseUrlInput;
   let modelInput;
   let apiKeyInput;
+  let keyToggleBtn;
+  let testConnBtn;
+  let testConnStatus;
   let shortcutInput;
   let thresholdInput;
-  let modelSelectorBtn;
-  let modelPopover;
-  let contextBadge;
-  let folderPill;
   let syncFolderCheckbox;
   let selectedAccent = ACCENT_PRESETS[0];
+
+  // Runtime State
+  let conversation = [];
+  let attachedContexts = [];
+  let pendingUndoNotes = [];
+  let isBusy = false;
+  let isExpanded = false;
+  let viewMode = "home"; // "home" | "chat" | "settings"
+  let menuMode = null; // null | "slash" | "mention" | "model"
+  let menuItems = [];
+  let menuIndex = 0;
+  let mentionSpan = null; // { start, end } in promptInput
+  let activeAbort = null;
+  let pendingConfirmResolver = null;
+  let lastUserPrompt = "";
+  let lastUserAttachments = [];
+  let userScrolledUp = false;
+  let historyIndex = -1;
+  let historyDraft = "";
+  let lastEscTime = 0;
+
+  function showToast(message, tone = "info") {
+    if (!toastEl) return;
+    toastEl.textContent = message;
+    toastEl.dataset.tone = tone;
+    toastEl.classList.add("zac-toast-show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      toastEl?.classList.remove("zac-toast-show");
+    }, 2400);
+  }
 
   function resolveActiveFolderTheme() {
     const cfg = getConfig();
@@ -1235,25 +1496,22 @@
     panel.style.setProperty("--zac-accent-fg", getContrastColor(resolved.color));
 
     if (folderPill) {
+      const snap = getTabsSnapshot();
+      const labelText = resolved.folderName
+        ? resolved.folderName
+        : `${snap.tabs.length} tab${snap.tabs.length === 1 ? "" : "s"}`;
       folderPill.replaceChildren(
-        icon(resolved.folderName ? "folder" : "sparkle", 11),
-        make("span", { text: resolved.folderName || "All Tabs" })
+        make("span", { class: "zac-pill-dot" }),
+        icon(resolved.folderName ? "folder" : "layers", 11),
+        make("span", { class: "zac-pill-text", text: labelText })
       );
       folderPill.title = resolved.synced
-        ? `Synced with "${resolved.folderName}" folder color (${resolved.color})`
+        ? `Synced with "${resolved.folderName}" (${resolved.color}) · Click to attach`
         : resolved.folderName
-          ? `Active folder: ${resolved.folderName}`
-          : "Active context: all open tabs";
+          ? `Active folder: ${resolved.folderName} · Click to attach`
+          : `${snap.tabs.length} open tabs · Click to attach active tab`;
     }
   }
-
-  let conversation = [];
-  let isBusy = false;
-  let activeAbort = null;
-  let pendingConfirmResolver = null;
-  let settingsOpen = false;
-  let modelMenuOpen = false;
-  let lastUserPrompt = "";
 
   function estimateTokens(str) {
     return Math.ceil(String(str || "").length / 4);
@@ -1268,158 +1526,693 @@
     const estTokens = estimateTokens(SYSTEM_PROMPT) + Math.min(snap.tabs.length, 40) * 28 + Math.ceil(historyChars / 4);
     const pct = Math.min(100, Math.round((estTokens / ctxWindow) * 100));
     const formatted = estTokens >= 1000 ? `${(estTokens / 1000).toFixed(1)}k` : String(estTokens);
-    contextBadge.textContent = `${formatted} ctx`;
-    contextBadge.title = `Estimated context: ~${estTokens.toLocaleString()} / ${ctxWindow.toLocaleString()} tokens (${pct}%) · ${snap.tabs.length} tabs in window`;
+    contextBadge.textContent = `${formatted} · ${pct}%`;
+    contextBadge.dataset.level = pct >= 80 ? "high" : pct >= 50 ? "med" : "low";
+    contextBadge.title = `Context estimate: ~${estTokens.toLocaleString()} / ${ctxWindow.toLocaleString()} tokens (${pct}%) · ${snap.tabs.length} open tabs`;
   }
 
   function updateModelSelectorUI() {
     if (!modelSelectorBtn) return;
     const cfg = getConfig();
-    const ready = !cfg.preset.needsKey || Boolean(cfg.apiKey);
+    const ready = hasKey(cfg.providerKey);
     modelSelectorBtn.replaceChildren(
       make("span", { class: `zac-dot ${ready ? "zac-dot-ok" : "zac-dot-warn"}` }),
       make("span", { class: "zac-model-name", text: cfg.model || cfg.preset.label }),
-      icon("chevron", 12, "zac-chevron-down")
+      icon("chevronDown", 11, "zac-model-caret")
     );
     modelSelectorBtn.title = ready
-      ? `${cfg.preset.label} · ${cfg.model}`
-      : `${cfg.preset.label} · API key required`;
+      ? `${cfg.preset.label} · ${cfg.model} (Ctrl+M to switch)`
+      : `${cfg.preset.label} · API key missing — click to configure`;
     updateContextIndicator();
   }
 
-  function buildModelPopoverMenu() {
-    if (!modelPopover) return;
-    modelPopover.replaceChildren();
+  function setViewMode(nextMode) {
+    viewMode = nextMode;
+    if (!homeView || !chatView || !settingsView) return;
+    homeView.style.display = nextMode === "home" ? "flex" : "none";
+    chatView.style.display = nextMode === "chat" ? "flex" : "none";
+    settingsView.style.display = nextMode === "settings" ? "flex" : "none";
+    if (composerWrap) composerWrap.style.display = nextMode === "settings" ? "none" : "block";
+    shell?.classList.toggle("zac-mode-home", nextMode === "home");
+    shell?.classList.toggle("zac-mode-chat", nextMode === "chat");
+    shell?.classList.toggle("zac-mode-settings", nextMode === "settings");
+    if (nextMode === "home") {
+      refreshHomeContext();
+      renderRecents();
+    }
+    if (nextMode === "settings") {
+      closeMenu();
+      syncSettingsUI();
+    }
+  }
+
+  function toggleExpanded(force) {
+    isExpanded = typeof force === "boolean" ? force : !isExpanded;
+    shell?.classList.toggle("zac-expanded", isExpanded);
+    if (expandBtn) {
+      expandBtn.replaceChildren(icon(isExpanded ? "shrink" : "expand", 13));
+      expandBtn.title = isExpanded ? "Compact view" : "Expand view";
+    }
+  }
+
+  // ---------------- Context Attachment Chips (@-mentions) ----------------
+
+  function renderAttachmentChips() {
+    if (!chipsBar) return;
+    chipsBar.replaceChildren();
+    if (!attachedContexts.length) {
+      chipsBar.style.display = "none";
+      return;
+    }
+    chipsBar.style.display = "flex";
+    for (const ctx of attachedContexts) {
+      const chip = make("span", { class: "zac-chip", title: ctx.sub || ctx.label });
+      chip.append(
+        icon(ctx.kind === "folder" ? "folder" : "globe", 11),
+        make("span", { class: "zac-chip-label", text: ctx.label })
+      );
+      const rm = make("button", { class: "zac-chip-rm", type: "button", title: "Remove attachment" });
+      rm.append(icon("close", 10));
+      rm.addEventListener("click", (e) => {
+        e.stopPropagation();
+        attachedContexts = attachedContexts.filter((c) => c.id !== ctx.id);
+        renderAttachmentChips();
+        promptInput?.focus();
+      });
+      chip.append(rm);
+      chipsBar.append(chip);
+    }
+  }
+
+  function addAttachment(ctx) {
+    if (!ctx?.id) return;
+    if (attachedContexts.some((c) => c.id === ctx.id)) {
+      showToast(`Already attached: ${ctx.label}`);
+      return;
+    }
+    if (attachedContexts.length >= 6) {
+      showToast("Maximum 6 context attachments reached", "warn");
+      return;
+    }
+    attachedContexts.push(ctx);
+    renderAttachmentChips();
+  }
+
+  function attachCurrentContext() {
+    const snap = getTabsSnapshot();
+    const active = snap.tabs[snap.activeTabIndex];
+    if (!active) return;
+    if (active.folderName) {
+      addAttachment({
+        id: `folder:${active.folderName}`,
+        kind: "folder",
+        label: active.folderName,
+        sub: `Zen folder`,
+        folderName: active.folderName
+      });
+    } else {
+      addAttachment({
+        id: `tab:${active.index}:${active.url}`,
+        kind: "tab",
+        label: active.title.slice(0, 32),
+        sub: safeHostname(active.url),
+        tabIndex: active.index,
+        url: active.url
+      });
+    }
+  }
+
+  function buildAttachmentPrefix(attachments) {
+    if (!attachments?.length) return "";
+    const lines = attachments.map((a) => {
+      if (a.kind === "folder") return `- Zen Folder: "${a.folderName}"`;
+      return `- Tab [${a.tabIndex}]: "${a.label}" (${a.url || a.sub || ""})`;
+    });
+    return `[Attached context]\n${lines.join("\n")}\n\n`;
+  }
+
+  // ---------------- Home Context Strip & Recents ----------------
+
+  function refreshHomeContext() {
+    if (!homeContextRow) return;
+    const snap = getTabsSnapshot();
+    const active = snap.tabs[snap.activeTabIndex];
+    homeContextRow.replaceChildren();
+
+    const left = make("div", { class: "zac-home-ctx-info" });
+    left.append(
+      icon(active?.folderName ? "folder" : "globe", 12),
+      make("span", {
+        class: "zac-home-ctx-title",
+        text: active ? active.title : "No active page"
+      })
+    );
+    if (active?.url && /^https?:\/\//i.test(active.url)) {
+      left.append(make("span", { class: "zac-home-ctx-host", text: safeHostname(active.url) }));
+    }
+
+    const actions = make("div", { class: "zac-home-ctx-actions" });
+    if (active) {
+      const attachTabBtn = make("button", { class: "zac-mini-pill", type: "button", title: "Attach active tab to prompt" });
+      attachTabBtn.append(icon("at", 11), make("span", { text: "Attach tab" }));
+      attachTabBtn.addEventListener("click", () => {
+        addAttachment({
+          id: `tab:${active.index}:${active.url}`,
+          kind: "tab",
+          label: active.title.slice(0, 32),
+          sub: safeHostname(active.url),
+          tabIndex: active.index,
+          url: active.url
+        });
+        promptInput.focus();
+      });
+      actions.append(attachTabBtn);
+    }
+
+    if (active?.folderName) {
+      const attachFolderBtn = make("button", { class: "zac-mini-pill", type: "button", title: `Attach folder "${active.folderName}"` });
+      attachFolderBtn.append(icon("folder", 11), make("span", { text: active.folderName }));
+      attachFolderBtn.addEventListener("click", () => {
+        addAttachment({
+          id: `folder:${active.folderName}`,
+          kind: "folder",
+          label: active.folderName,
+          sub: "Zen folder",
+          folderName: active.folderName
+        });
+        promptInput.focus();
+      });
+      actions.append(attachFolderBtn);
+    }
+
+    homeContextRow.append(left, actions);
+  }
+
+  function renderRecents() {
+    if (!recentsSection || !recentsList) return;
+    const recents = getRecents();
+    if (!recents.length) {
+      recentsSection.style.display = "none";
+      return;
+    }
+    recentsSection.style.display = "flex";
+    recentsList.replaceChildren();
+    for (const item of recents.slice(0, 4)) {
+      const btn = make("button", { class: "zac-recent-item", type: "button", title: item });
+      btn.append(
+        icon("history", 12),
+        make("span", { class: "zac-recent-text", text: item })
+      );
+      btn.addEventListener("click", () => runUserPrompt(item));
+      recentsList.append(btn);
+    }
+  }
+
+  // ---------------- Unified Command (/) / Mention (@) / Model Menu ----------------
+
+  function closeMenu() {
+    menuMode = null;
+    menuItems = [];
+    menuIndex = 0;
+    mentionSpan = null;
+    if (commandMenu) {
+      commandMenu.style.display = "none";
+      commandMenu.replaceChildren();
+    }
+  }
+
+  function renderMenu(title, items, footerEl = null) {
+    if (!commandMenu) return;
+    menuItems = items;
+    menuIndex = Math.max(0, Math.min(menuIndex, Math.max(0, items.length - 1)));
+    commandMenu.replaceChildren();
+
+    const head = make("div", { class: "zac-pop-head" });
+    head.append(
+      make("span", { class: "zac-pop-title", text: title }),
+      make("span", { class: "zac-pop-hint", text: "↑↓ navigate · Enter select · Esc close" })
+    );
+    commandMenu.append(head);
+
+    const list = make("div", { class: "zac-pop-list" });
+    if (!items.length) {
+      list.append(make("div", { class: "zac-pop-empty", text: "No matches found" }));
+    } else {
+      let lastGroup = null;
+      items.forEach((item, idx) => {
+        if (item.group && item.group !== lastGroup) {
+          lastGroup = item.group;
+          list.append(make("div", { class: "zac-pop-group", text: item.group }));
+        }
+        const row = make("button", {
+          class: `zac-pop-item${idx === menuIndex ? " active" : ""}`,
+          type: "button",
+          "data-idx": String(idx)
+        });
+        const left = make("div", { class: "zac-pop-item-left" });
+        if (item.dot) {
+          left.append(make("span", { class: `zac-dot ${item.dot}` }));
+        } else if (item.icon) {
+          left.append(make("span", { class: "zac-pop-icon" }));
+          left.lastChild.append(icon(item.icon, 13));
+        }
+        const textCol = make("div", { class: "zac-pop-text" });
+        textCol.append(make("span", { class: "zac-pop-label", text: item.label }));
+        if (item.sub) textCol.append(make("span", { class: "zac-pop-sub", text: item.sub }));
+        left.append(textCol);
+
+        row.append(left);
+        if (item.badge) {
+          row.append(make("span", { class: "zac-pop-badge", text: item.badge }));
+        } else if (item.checked) {
+          row.append(icon("check", 13, "zac-pop-check"));
+        }
+
+        row.addEventListener("mouseenter", () => {
+          menuIndex = idx;
+          highlightMenuRow();
+        });
+        row.addEventListener("mousedown", (e) => {
+          e.preventDefault();
+          selectMenuItem(idx);
+        });
+        list.append(row);
+      });
+    }
+
+    commandMenu.append(list);
+    if (footerEl) commandMenu.append(footerEl);
+    commandMenu.style.display = "flex";
+  }
+
+  function highlightMenuRow() {
+    if (!commandMenu) return;
+    const rows = commandMenu.querySelectorAll(".zac-pop-item");
+    rows.forEach((r) => {
+      const isAct = Number(r.dataset.idx) === menuIndex;
+      r.classList.toggle("active", isAct);
+      if (isAct) r.scrollIntoView({ block: "nearest" });
+    });
+  }
+
+  function selectMenuItem(idx) {
+    const item = menuItems[idx];
+    if (!item) return;
+    const mode = menuMode;
+    const span = mentionSpan;
+    closeMenu();
+    item.onSelect?.(mode, span);
+  }
+
+  function openSlashMenu(query = "") {
+    const q = query.trim().toLowerCase();
+    const matched = COMMANDS.filter((c) => (
+      !q || c.id.includes(q) || c.label.toLowerCase().includes(q) || c.sub.toLowerCase().includes(q)
+    ));
+
+    menuMode = "slash";
+    menuIndex = 0;
+    const items = matched.map((cmd) => ({
+      icon: cmd.icon,
+      label: cmd.label,
+      sub: cmd.sub,
+      badge: `/${cmd.id}`,
+      onSelect() {
+        promptInput.value = "";
+        autoResizePrompt();
+        executeSlashCommand(cmd);
+      }
+    }));
+    renderMenu("Commands", items);
+  }
+
+  function executeSlashCommand(cmd, extraText = "") {
+    if (cmd.action === "new") {
+      clearConversation();
+      showToast("Started a new chat");
+      return;
+    }
+    if (cmd.action === "settings") {
+      setViewMode("settings");
+      return;
+    }
+    if (cmd.action === "model") {
+      openModelMenu();
+      return;
+    }
+    if (cmd.prompt) {
+      const full = extraText ? `${cmd.prompt}\nAdditional instruction: ${extraText}` : cmd.prompt;
+      runUserPrompt(full);
+    }
+  }
+
+  function openMentionMenu(query = "", span = null) {
+    const q = query.trim().toLowerCase();
+    const snap = getTabsSnapshot();
+    const items = [];
+
+    const active = snap.tabs[snap.activeTabIndex];
+    if (active && (!q || "active".includes(q) || active.title.toLowerCase().includes(q) || active.url.toLowerCase().includes(q))) {
+      items.push({
+        group: "Current",
+        icon: "sparkle",
+        label: active.title.slice(0, 48),
+        sub: safeHostname(active.url) || "Active tab",
+        badge: "Active",
+        onSelect: (_, s) => commitMention(s, {
+          id: `tab:${active.index}:${active.url}`,
+          kind: "tab",
+          label: active.title.slice(0, 32),
+          sub: safeHostname(active.url),
+          tabIndex: active.index,
+          url: active.url
+        })
+      });
+    }
+
+    for (const f of snap.folders) {
+      if (q && !f.name.toLowerCase().includes(q)) continue;
+      items.push({
+        group: "Zen Folders",
+        icon: "folder",
+        label: f.name,
+        sub: `${f.tabCount} tab${f.tabCount === 1 ? "" : "s"}`,
+        badge: "Folder",
+        onSelect: (_, s) => commitMention(s, {
+          id: `folder:${f.name}`,
+          kind: "folder",
+          label: f.name,
+          sub: `${f.tabCount} tabs`,
+          folderName: f.name
+        })
+      });
+    }
+
+    for (const t of snap.tabs) {
+      if (t.active) continue;
+      const host = safeHostname(t.url);
+      if (q && !t.title.toLowerCase().includes(q) && !host.toLowerCase().includes(q) && !(t.folderName || "").toLowerCase().includes(q)) {
+        continue;
+      }
+      items.push({
+        group: "Open Tabs",
+        icon: "globe",
+        label: t.title.slice(0, 48),
+        sub: t.folderName ? `${host} · ${t.folderName}` : host,
+        badge: `#${t.index}`,
+        onSelect: (_, s) => commitMention(s, {
+          id: `tab:${t.index}:${t.url}`,
+          kind: "tab",
+          label: t.title.slice(0, 32),
+          sub: host,
+          tabIndex: t.index,
+          url: t.url
+        })
+      });
+    }
+
+    menuMode = "mention";
+    mentionSpan = span;
+    menuIndex = 0;
+    renderMenu("Attach Tab or Folder", items.slice(0, 14));
+  }
+
+  function commitMention(span, ctx) {
+    if (span && promptInput) {
+      const val = promptInput.value;
+      const before = val.slice(0, span.start);
+      const after = val.slice(span.end);
+      promptInput.value = (before + after).replace(/^\s+/, "");
+      promptInput.setSelectionRange(before.length, before.length);
+      autoResizePrompt();
+    }
+    addAttachment(ctx);
+    promptInput?.focus();
+  }
+
+  function openModelMenu() {
+    if (menuMode === "model") {
+      closeMenu();
+      return;
+    }
     const cfg = getConfig();
+    const items = [];
+    let activeIdx = 0;
 
     for (const [key, info] of Object.entries(PROVIDERS)) {
       if (key === "custom") continue;
-      const groupLabel = make("div", { class: "zac-menu-group", text: info.label });
-      modelPopover.append(groupLabel);
+      const ready = hasKey(key);
       for (const m of info.models) {
-        const active = cfg.providerKey === key && cfg.model === m;
-        const item = make("button", { class: `zac-menu-item${active ? " active" : ""}`, type: "button" });
-        item.append(make("span", { text: m }));
-        if (active) item.append(icon("check", 12));
-        item.addEventListener("click", () => {
-          setStrPref("provider", key);
-          setStrPref("baseUrl", info.baseUrl);
-          setStrPref("model", m);
-          toggleModelMenu(false);
-          updateModelSelectorUI();
-          syncSettingsUI();
-          if (info.needsKey && !getConfig().apiKey) {
-            toggleSettings(true);
+        const isCurrent = cfg.providerKey === key && cfg.model === m;
+        if (isCurrent) activeIdx = items.length;
+        items.push({
+          group: info.label,
+          dot: ready ? "zac-dot-ok" : "zac-dot-warn",
+          label: m,
+          sub: ready ? info.label : `${info.label} · API key needed`,
+          checked: isCurrent,
+          onSelect() {
+            setStrPref("provider", key);
+            setStrPref("baseUrl", info.baseUrl);
+            setStrPref("model", m);
+            updateModelSelectorUI();
+            if (info.needsKey && !hasKey(key)) {
+              setViewMode("settings");
+              showToast(`Add your ${info.label} API key to continue`, "warn");
+            } else {
+              showToast(`Switched to ${m}`);
+              promptInput?.focus();
+            }
           }
         });
-        modelPopover.append(item);
       }
     }
 
-    const divider = make("div", { class: "zac-menu-sep" });
-    const openSet = make("button", { class: "zac-menu-item zac-menu-footer", type: "button" });
-    openSet.append(icon("gear", 12), make("span", { text: "Configure API Key & Base URL…" }));
-    openSet.addEventListener("click", () => {
-      toggleModelMenu(false);
-      toggleSettings(true);
+    const footer = make("button", { class: "zac-pop-footer", type: "button" });
+    footer.append(icon("gear", 12), make("span", { text: "Manage API keys, custom endpoints & theme…" }));
+    footer.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      closeMenu();
+      setViewMode("settings");
     });
-    modelPopover.append(divider, openSet);
+
+    menuMode = "model";
+    menuIndex = activeIdx;
+    renderMenu("Select Model", items, footer);
   }
 
-  function toggleModelMenu(force) {
-    modelMenuOpen = typeof force === "boolean" ? force : !modelMenuOpen;
-    if (modelMenuOpen) buildModelPopoverMenu();
-    modelPopover.style.display = modelMenuOpen ? "flex" : "none";
+  function syncInputTriggers() {
+    if (!promptInput) return;
+    const val = promptInput.value;
+    const caret = promptInput.selectionStart ?? val.length;
+
+    // Slash menu when input starts with "/" and has no whitespace yet
+    if (val.startsWith("/") && !/\s/.test(val)) {
+      openSlashMenu(val.slice(1));
+      return;
+    }
+
+    // @-mention trigger right before caret
+    const prefix = val.slice(0, caret);
+    const match = prefix.match(/(?:^|\s)@([^\s]*)$/);
+    if (match) {
+      const start = caret - match[1].length - 1;
+      openMentionMenu(match[1], { start, end: caret });
+      return;
+    }
+
+    if (menuMode === "slash" || menuMode === "mention") {
+      closeMenu();
+    }
   }
+
+  // ---------------- Scroll & Busy Helpers ----------------
 
   function setBusy(busy) {
     isBusy = busy;
-    sendBtn.replaceChildren(icon(busy ? "stop" : "arrowUp", 15));
-    sendBtn.title = busy ? "Stop generating" : "Send message (Enter)";
+    sendBtn.replaceChildren(icon(busy ? "stop" : "arrowUp", 14));
+    sendBtn.title = busy ? "Stop generating (Esc twice)" : "Send (Enter)";
     sendBtn.classList.toggle("zac-send-stop", busy);
     promptInput.disabled = busy;
+    shell?.classList.toggle("zac-busy", busy);
   }
 
   function autoResizePrompt() {
+    if (!promptInput) return;
     promptInput.style.height = "auto";
-    promptInput.style.height = Math.min(120, Math.max(38, promptInput.scrollHeight)) + "px";
+    promptInput.style.height = Math.min(130, Math.max(24, promptInput.scrollHeight)) + "px";
   }
 
-  function scrollChatToBottom() {
+  function updateScrollButton() {
+    if (!chatScroller || !scrollDownBtn) return;
+    const dist = chatScroller.scrollHeight - chatScroller.scrollTop - chatScroller.clientHeight;
+    userScrolledUp = dist > 44;
+    scrollDownBtn.style.display = userScrolledUp ? "inline-flex" : "none";
+  }
+
+  function scrollChatToBottom(force = false) {
+    if (userScrolledUp && !force) return;
     requestAnimationFrame(() => {
-      if (chatScroller) chatScroller.scrollTop = chatScroller.scrollHeight;
+      if (!chatScroller) return;
+      chatScroller.scrollTop = chatScroller.scrollHeight;
+      if (force) {
+        userScrolledUp = false;
+        if (scrollDownBtn) scrollDownBtn.style.display = "none";
+      }
     });
   }
 
-  // shadcn Pattern: Trace (shared collapsible primitive for Reasoning & Tool)
-  function createTraceElement({ iconName, label, status = "running", defaultOpen = false }) {
-    const root = make("div", { class: "zac-trace", "data-status": status, "data-open": defaultOpen ? "true" : "false" });
-    const trigger = make("button", { class: "zac-trace-trigger", type: "button" });
-    const iconSlot = make("span", { class: "zac-trace-icon" });
-    const labelEl = make("span", { class: "zac-trace-label", text: label });
-    const chevronEl = make("span", { class: "zac-trace-chevron" });
-    chevronEl.append(icon("chevron", 12));
-    trigger.append(iconSlot, labelEl, chevronEl);
+  // ---------------- Run Timeline & Message Components ----------------
 
-    const body = make("div", { class: "zac-trace-body" });
+  function createTimelineStep({ iconName, label, status = "running", defaultOpen = false }) {
+    const startedAt = Date.now();
+    const step = make("div", {
+      class: "zac-step",
+      "data-status": status,
+      "data-open": defaultOpen ? "true" : "false"
+    });
+
+    const head = make("div", { class: "zac-step-head" });
+    const trigger = make("button", { class: "zac-step-trigger", type: "button" });
+    const nodeDot = make("span", { class: "zac-step-icon" });
+    const labelEl = make("span", { class: "zac-step-label", text: label });
+    const timeEl = make("span", { class: "zac-step-time", text: "0.0s" });
+    const chevronEl = make("span", { class: "zac-step-chevron" });
+    chevronEl.append(icon("chevron", 11));
+    trigger.append(nodeDot, labelEl, timeEl, chevronEl);
+
+    const extraSlot = make("div", { class: "zac-step-extra" });
+    head.append(trigger, extraSlot);
+
+    const body = make("div", { class: "zac-step-body" });
     body.style.display = defaultOpen ? "block" : "none";
 
     trigger.addEventListener("click", () => {
-      const next = root.dataset.open !== "true";
-      root.dataset.open = next ? "true" : "false";
+      const next = step.dataset.open !== "true";
+      step.dataset.open = next ? "true" : "false";
       body.style.display = next ? "block" : "none";
     });
 
-    root.append(trigger, body);
+    step.append(head, body);
+
+    const ticker = setInterval(() => {
+      timeEl.textContent = `${((Date.now() - startedAt) / 1000).toFixed(1)}s`;
+    }, 100);
 
     const setStatus = (nextStatus, nextLabel) => {
-      root.dataset.status = nextStatus;
+      step.dataset.status = nextStatus;
       if (nextLabel) labelEl.textContent = nextLabel;
-      iconSlot.replaceChildren();
+      nodeDot.replaceChildren();
       if (nextStatus === "running") {
-        iconSlot.append(icon("loader", 13, "zac-spin"));
+        nodeDot.append(icon("loader", 12, "zac-spin"));
         labelEl.classList.add("zac-shimmer");
       } else {
+        clearInterval(ticker);
+        timeEl.textContent = `${Math.max(0.1, (Date.now() - startedAt) / 1000).toFixed(1)}s`;
         labelEl.classList.remove("zac-shimmer");
-        if (nextStatus === "done") iconSlot.append(icon(iconName || "check", 13));
-        else if (nextStatus === "cancelled") iconSlot.append(icon("alert", 13));
-        else if (nextStatus === "error") iconSlot.append(icon("close", 13));
-        else iconSlot.append(icon(iconName || "wrench", 13));
+        if (nextStatus === "done") nodeDot.append(icon(iconName || "check", 12));
+        else if (nextStatus === "undone") nodeDot.append(icon("undo", 12));
+        else if (nextStatus === "cancelled") nodeDot.append(icon("alert", 12));
+        else if (nextStatus === "error") nodeDot.append(icon("close", 12));
+        else nodeDot.append(icon(iconName || "wrench", 12));
       }
     };
 
     setStatus(status, label);
 
-    return { root, body, setStatus };
+    return {
+      root: step,
+      body,
+      extraSlot,
+      setStatus,
+      stopTimer: () => clearInterval(ticker)
+    };
   }
 
-  // shadcn Pattern: Message (User Turn)
-  function appendUserMessage(text) {
-    emptyState.style.display = "none";
-    const turn = make("div", { class: "zac-turn zac-turn-user" });
-    turn.append(make("div", { class: "zac-user-bubble", text }));
+  function appendUserMessage(text, attachments = [], convIndex = 0) {
+    setViewMode("chat");
+    const turn = make("div", { class: "zac-turn zac-turn-user", "data-conv-index": String(convIndex) });
+
+    if (attachments.length) {
+      const ctxRow = make("div", { class: "zac-turn-chips" });
+      for (const a of attachments) {
+        const pill = make("span", { class: "zac-turn-chip", title: a.sub || a.label });
+        pill.append(icon(a.kind === "folder" ? "folder" : "globe", 10), make("span", { text: a.label }));
+        ctxRow.append(pill);
+      }
+      turn.append(ctxRow);
+    }
+
+    const row = make("div", { class: "zac-user-row" });
+    const actions = make("div", { class: "zac-user-actions" });
+
+    const editBtn = make("button", { class: "zac-mini-icon-btn", type: "button", title: "Edit & re-run from here" });
+    editBtn.append(icon("pencil", 12));
+    editBtn.addEventListener("click", () => {
+      if (isBusy) return;
+      const idx = Number(turn.dataset.convIndex);
+      if (Number.isInteger(idx) && idx >= 0) {
+        conversation = conversation.slice(0, idx);
+      }
+      while (turn.nextSibling) turn.nextSibling.remove();
+      turn.remove();
+      if (!chatScroller.children.length) setViewMode("home");
+      attachedContexts = attachments.map((a) => ({ ...a }));
+      renderAttachmentChips();
+      promptInput.value = text;
+      autoResizePrompt();
+      promptInput.focus();
+      updateContextIndicator();
+      showToast("Prompt loaded for editing");
+    });
+
+    const copyBtn = make("button", { class: "zac-mini-icon-btn", type: "button", title: "Copy prompt" });
+    copyBtn.append(icon("copy", 12));
+    copyBtn.addEventListener("click", () => {
+      copyToClipboard(text);
+      showToast("Copied prompt");
+    });
+
+    actions.append(editBtn, copyBtn);
+    row.append(actions, make("div", { class: "zac-user-bubble", text }));
+    turn.append(row);
     chatScroller.append(turn);
-    scrollChatToBottom();
+    scrollChatToBottom(true);
+    return turn;
   }
 
-  // shadcn Pattern: Message (Assistant Turn with Reasoning, Tool Traces, Sources, Answer, Actions)
   function createAssistantMessage() {
-    emptyState.style.display = "none";
+    setViewMode("chat");
     const turn = make("div", { class: "zac-turn zac-turn-ai" });
-    const tracesWrap = make("div", { class: "zac-traces" });
-    const thinkingBanner = make("div", { class: "zac-thinking-line zac-shimmer", text: "Thinking…" });
+
+    const header = make("div", { class: "zac-ai-meta" });
+    const cfg = getConfig();
+    header.append(
+      make("span", { class: "zac-ai-avatar" }),
+      make("span", { class: "zac-ai-name", text: "Zen AI" }),
+      make("span", { class: "zac-ai-model-tag", text: cfg.model || cfg.preset.label })
+    );
+    header.firstChild.append(icon("sparkle", 11));
+
+    const timeline = make("div", { class: "zac-timeline" });
+    const thinkingRow = make("div", { class: "zac-thinking-row" });
+    thinkingRow.append(
+      icon("loader", 12, "zac-spin"),
+      make("span", { class: "zac-shimmer", text: "Thinking…" })
+    );
+
     const contentBox = make("div", { class: "zac-ai-content" });
     const sourcesWrap = make("div", { class: "zac-sources" });
     sourcesWrap.style.display = "none";
+
     const actionsRow = make("div", { class: "zac-msg-actions" });
     actionsRow.style.display = "none";
 
     let rawAnswer = "";
-    let reasoningTrace = null;
-    let reasoningStart = 0;
+    let reasoningStep = null;
     const collectedSources = [];
 
-    const copyBtn = make("button", { class: "zac-ghost-btn", type: "button", title: "Copy response" });
+    const copyBtn = make("button", { class: "zac-ghost-btn", type: "button", title: "Copy Markdown" });
     copyBtn.append(icon("copy", 12), make("span", { text: "Copy" }));
     copyBtn.addEventListener("click", () => {
       if (!rawAnswer) return;
@@ -1428,48 +2221,78 @@
       setTimeout(() => copyBtn.replaceChildren(icon("copy", 12), make("span", { text: "Copy" })), 1400);
     });
 
-    const retryBtn = make("button", { class: "zac-ghost-btn", type: "button", title: "Regenerate" });
+    const retryBtn = make("button", { class: "zac-ghost-btn", type: "button", title: "Regenerate answer" });
     retryBtn.append(icon("refresh", 12), make("span", { text: "Retry" }));
     retryBtn.addEventListener("click", () => {
-      if (!isBusy && lastUserPrompt) runUserPrompt(lastUserPrompt, true);
+      if (!isBusy && lastUserPrompt) {
+        turn.remove();
+        runUserPrompt(lastUserPrompt, { isRetry: true, attachments: lastUserAttachments });
+      }
     });
 
     actionsRow.append(copyBtn, retryBtn);
-    turn.append(tracesWrap, thinkingBanner, contentBox, sourcesWrap, actionsRow);
+    turn.append(header, timeline, thinkingRow, contentBox, sourcesWrap, actionsRow);
     chatScroller.append(turn);
-    scrollChatToBottom();
+    scrollChatToBottom(true);
 
     return {
+      turn,
       updateReasoning(text) {
-        thinkingBanner.style.display = "none";
-        if (!reasoningTrace) {
-          reasoningStart = Date.now();
-          reasoningTrace = createTraceElement({ iconName: "brain", label: "Reasoning…", status: "running", defaultOpen: false });
-          tracesWrap.prepend(reasoningTrace.root);
+        thinkingRow.style.display = "none";
+        if (!reasoningStep) {
+          reasoningStep = createTimelineStep({
+            iconName: "brain",
+            label: "Reasoning…",
+            status: "running",
+            defaultOpen: false
+          });
+          timeline.prepend(reasoningStep.root);
         }
-        reasoningTrace.body.replaceChildren(make("div", { class: "zac-reasoning-text", text }));
+        reasoningStep.body.replaceChildren(make("div", { class: "zac-reasoning-text", text }));
         scrollChatToBottom();
       },
       finishReasoning() {
-        if (!reasoningTrace) return;
-        const secs = Math.max(0.1, (Date.now() - reasoningStart) / 1000).toFixed(1);
-        reasoningTrace.setStatus("done", `Thought for ${secs}s`);
+        if (!reasoningStep) return;
+        reasoningStep.setStatus("done", "Reasoning");
       },
       addToolTrace(name, args) {
-        thinkingBanner.style.display = "none";
-        const trace = createTraceElement({
-          iconName: "wrench",
+        thinkingRow.style.display = "none";
+        const step = createTimelineStep({
+          iconName: TOOL_ICONS[name] || "wrench",
           label: describeToolRunning(name, args),
           status: "running",
           defaultOpen: false
         });
-        tracesWrap.append(trace.root);
+        timeline.append(step.root);
         scrollChatToBottom();
 
         return {
-          complete(status, summary, payload) {
-            trace.setStatus(status, summary);
-            trace.body.replaceChildren();
+          complete(status, summary, payload, undoFn) {
+            step.setStatus(status, summary);
+            step.body.replaceChildren();
+
+            if (typeof undoFn === "function" && status === "done") {
+              const undoBtn = make("button", { class: "zac-undo-btn", type: "button", title: "Revert this browser action" });
+              undoBtn.append(icon("undo", 11), make("span", { text: "Undo" }));
+              undoBtn.addEventListener("click", (e) => {
+                e.stopPropagation();
+                if (undoBtn.disabled) return;
+                const ok = Boolean(undoFn());
+                if (ok) {
+                  undoBtn.disabled = true;
+                  undoBtn.replaceChildren(icon("check", 11), make("span", { text: "Undone" }));
+                  step.setStatus("undone", `${summary} (undone)`);
+                  pendingUndoNotes.push(`User manually undid: ${summary}`);
+                  applyThemeAccent();
+                  updateContextIndicator();
+                  showToast(`Undone · ${summary}`);
+                } else {
+                  showToast("Could not undo (tabs may already be modified)", "warn");
+                }
+              });
+              step.extraSlot.append(undoBtn);
+            }
+
             const ioGrid = make("div", { class: "zac-tool-io" });
             const inSec = make("div", { class: "zac-tool-io-sec" });
             inSec.append(
@@ -1477,7 +2300,6 @@
               make("pre", { class: "zac-tool-io-pre", text: JSON.stringify(args || {}, null, 2) })
             );
             const outSec = make("div", { class: "zac-tool-io-sec" });
-            // Keep large extracted page text compact inside trace inspector
             const previewPayload = payload?.text
               ? { ...payload, text: payload.text.slice(0, 320) + (payload.text.length > 320 ? "…" : "") }
               : payload;
@@ -1486,7 +2308,7 @@
               make("pre", { class: "zac-tool-io-pre", text: JSON.stringify(previewPayload ?? {}, null, 2) })
             );
             ioGrid.append(inSec, outSec);
-            trace.body.append(ioGrid);
+            step.body.append(ioGrid);
           }
         };
       },
@@ -1496,12 +2318,12 @@
         sourcesWrap.style.display = "flex";
         sourcesWrap.replaceChildren();
 
-        const header = make("div", { class: "zac-sources-header" });
-        header.append(icon("book", 12), make("span", { text: `Sources (${collectedSources.length})` }));
+        const hdr = make("div", { class: "zac-sources-header" });
+        hdr.append(icon("book", 11), make("span", { text: `Sources (${collectedSources.length})` }));
 
         const list = make("div", { class: "zac-sources-list" });
         for (const item of collectedSources) {
-          const pill = make("button", { class: "zac-source-pill", type: "button", title: item.url });
+          const pill = make("button", { class: "zac-source-pill", type: "button", title: `Switch to tab: ${item.url}` });
           pill.append(
             icon("globe", 11),
             make("span", { class: "zac-source-title", text: (item.title || safeHostname(item.url)).slice(0, 34) }),
@@ -1510,48 +2332,55 @@
           pill.addEventListener("click", () => {
             if (item.tab && !item.tab.closing) {
               gBrowser.selectedTab = item.tab;
+              showToast(`Switched to ${safeHostname(item.url)}`);
+            } else if (item.url) {
+              openSingleTab(item.url, false);
             }
           });
           list.append(pill);
         }
-        sourcesWrap.append(header, list);
+        sourcesWrap.append(hdr, list);
         scrollChatToBottom();
       },
       setContent(markdownText, streaming = false) {
-        thinkingBanner.style.display = "none";
+        thinkingRow.style.display = "none";
         rawAnswer = markdownText || "";
+        contentBox.classList.toggle("zac-streaming", streaming);
         renderMarkdown(contentBox, rawAnswer);
         actionsRow.style.display = !streaming && rawAnswer ? "flex" : "none";
         scrollChatToBottom();
       },
       setError(errText) {
-        thinkingBanner.style.display = "none";
+        thinkingRow.style.display = "none";
+        contentBox.classList.remove("zac-streaming");
         contentBox.classList.add("zac-ai-error");
         contentBox.replaceChildren(make("p", { class: "zac-md-p", text: errText }));
         actionsRow.style.display = "flex";
-        scrollChatToBottom();
+        scrollChatToBottom(true);
       },
       clearThinking() {
-        thinkingBanner.style.display = "none";
+        thinkingRow.style.display = "none";
+        contentBox.classList.remove("zac-streaming");
+        reasoningStep?.stopTimer();
       }
     };
   }
 
-  // shadcn Pattern: Confirmation (Tool Approval Card)
+  // ---------------- Inline Tool Confirmation Banner ----------------
+
   function requestConfirm(title, details, approveText = "Approve", destructive = false) {
     return new Promise((resolve) => {
       pendingConfirmResolver = resolve;
       confirmSlot.replaceChildren();
 
-      const card = make("div", { class: "zac-confirm-card" });
+      const card = make("div", { class: `zac-confirm-card${destructive ? " zac-confirm-danger" : ""}` });
       const head = make("div", { class: "zac-confirm-head" });
       head.append(icon("alert", 13), make("span", { text: title }));
 
-      const inner = make("div", { class: "zac-confirm-inner" });
       const body = make("pre", { class: "zac-confirm-body", text: details || "" });
       const footer = make("div", { class: "zac-confirm-footer" });
 
-      const denyBtn = make("button", { class: "zac-btn zac-btn-outline", type: "button", text: "Deny" });
+      const denyBtn = make("button", { class: "zac-btn zac-btn-outline", type: "button", text: "Deny (Esc)" });
       denyBtn.addEventListener("click", () => resolveConfirm(false));
 
       const okBtn = make("button", {
@@ -1562,17 +2391,19 @@
       okBtn.addEventListener("click", () => resolveConfirm(true));
 
       footer.append(denyBtn, okBtn);
-      inner.append(body, footer);
-      card.append(head, inner);
+      card.append(head, body, footer);
       confirmSlot.append(card);
       confirmSlot.style.display = "block";
-      scrollChatToBottom();
+      okBtn.focus();
+      scrollChatToBottom(true);
     });
   }
 
   function resolveConfirm(choice) {
-    confirmSlot.style.display = "none";
-    confirmSlot.replaceChildren();
+    if (confirmSlot) {
+      confirmSlot.style.display = "none";
+      confirmSlot.replaceChildren();
+    }
     if (pendingConfirmResolver) {
       const fn = pendingConfirmResolver;
       pendingConfirmResolver = null;
@@ -1580,14 +2411,22 @@
     }
   }
 
+  // ---------------- Conversation Execution Engine ----------------
+
   function clearConversation() {
     if (isBusy && activeAbort) activeAbort.abort();
     resolveConfirm(false);
     conversation = [];
+    attachedContexts = [];
+    pendingUndoNotes = [];
     lastUserPrompt = "";
-    chatScroller.replaceChildren();
-    emptyState.style.display = "flex";
+    lastUserAttachments = [];
+    historyIndex = -1;
+    renderAttachmentChips();
+    chatScroller?.replaceChildren();
+    setViewMode("home");
     updateContextIndicator();
+    promptInput?.focus();
   }
 
   function buildContextSnapshotMessage() {
@@ -1609,27 +2448,62 @@
     ].join("\n");
   }
 
-  async function runUserPrompt(text, isRetry = false) {
+  async function runUserPrompt(text, opts = {}) {
     const clean = String(text || "").trim();
     if (!clean || isBusy) return;
 
+    // Handle direct typed slash command like "/summarize" or "/new"
+    if (clean.startsWith("/")) {
+      const parts = clean.slice(1).split(/\s+/);
+      const cmdId = (parts[0] || "").toLowerCase();
+      const extra = parts.slice(1).join(" ").trim();
+      const matched = COMMANDS.find((c) => c.id === cmdId);
+      if (matched) {
+        promptInput.value = "";
+        autoResizePrompt();
+        closeMenu();
+        executeSlashCommand(matched, extra);
+        return;
+      }
+    }
+
     const config = getConfig();
     if (config.preset.needsKey && !config.apiKey) {
-      toggleSettings(true);
+      setViewMode("settings");
+      showToast(`Add your ${config.preset.label} API key first`, "warn");
       return;
     }
 
+    closeMenu();
+    const isRetry = Boolean(opts.isRetry);
+    const activeAttachments = isRetry
+      ? (opts.attachments || [])
+      : attachedContexts.map((a) => ({ ...a }));
+
     lastUserPrompt = clean;
+    lastUserAttachments = activeAttachments;
+    historyIndex = -1;
+
+    const notePrefix = pendingUndoNotes.length
+      ? `[Note] ${pendingUndoNotes.join("; ")}\n\n`
+      : "";
+    pendingUndoNotes = [];
+    const modelPrompt = `${notePrefix}${buildAttachmentPrefix(activeAttachments)}${clean}`;
+
     if (!isRetry) {
+      addRecent(clean);
       promptInput.value = "";
       autoResizePrompt();
-      appendUserMessage(clean);
-      conversation.push({ role: "user", content: clean });
+      attachedContexts = [];
+      renderAttachmentChips();
+      const convIdx = conversation.length;
+      appendUserMessage(clean, activeAttachments, convIdx);
+      conversation.push({ role: "user", content: modelPrompt });
     } else if (conversation.length && conversation[conversation.length - 1].role === "assistant") {
       conversation.pop();
     }
 
-    if (conversation.length > 20) conversation = conversation.slice(-20);
+    if (conversation.length > 24) conversation = conversation.slice(-24);
     updateContextIndicator();
 
     const uiTurn = createAssistantMessage();
@@ -1694,7 +2568,8 @@
             addSource: uiTurn.addSource
           });
 
-          toolUi.complete(result.status, result.summary, result.payload);
+          toolUi.complete(result.status, result.summary, result.payload, result.undo);
+          applyThemeAccent();
 
           workingMessages.push({
             role: "tool",
@@ -1719,11 +2594,11 @@
     } finally {
       activeAbort = null;
       setBusy(false);
-      promptInput.focus();
+      promptInput?.focus();
     }
   }
 
-  // ---------------- Settings Drawer ----------------
+  // ---------------- Settings View & Connection Tester ----------------
 
   function syncSettingsUI() {
     const cfg = getConfig();
@@ -1731,10 +2606,16 @@
     baseUrlInput.value = cfg.baseUrl;
     modelInput.value = cfg.model;
     apiKeyInput.value = cfg.apiKey;
+    apiKeyInput.type = "password";
+    if (keyToggleBtn) keyToggleBtn.replaceChildren(icon("eye", 13));
     shortcutInput.value = cfg.shortcut;
     thresholdInput.value = String(cfg.confirmThreshold);
     selectedAccent = cfg.accent;
     if (syncFolderCheckbox) syncFolderCheckbox.checked = cfg.syncFolderColor;
+    if (testConnStatus) {
+      testConnStatus.textContent = "";
+      testConnStatus.dataset.state = "";
+    }
     panel?.querySelectorAll(".zac-swatch").forEach((sw) => {
       sw.classList.toggle("selected", sw.dataset.color.toUpperCase() === selectedAccent.toUpperCase());
     });
@@ -1742,31 +2623,72 @@
     applyThemeAccent();
   }
 
-  function toggleSettings(forceState) {
-    settingsOpen = typeof forceState === "boolean" ? forceState : !settingsOpen;
-    settingsDrawer.style.display = settingsOpen ? "flex" : "none";
-    if (settingsOpen) {
-      toggleModelMenu(false);
-      syncSettingsUI();
+  async function testProviderConnection() {
+    const url = (baseUrlInput.value || "").trim().replace(/\/+$/, "");
+    const key = (apiKeyInput.value || "").trim();
+    const prov = providerSelect.value;
+    if (!url) {
+      testConnStatus.textContent = "Base URL is required";
+      testConnStatus.dataset.state = "err";
+      return;
+    }
+    testConnBtn.disabled = true;
+    testConnStatus.textContent = "Testing…";
+    testConnStatus.dataset.state = "pending";
+
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5500);
+      const headers = {};
+      if (key) headers.Authorization = `Bearer ${key}`;
+      if (prov === "openrouter") {
+        headers["HTTP-Referer"] = "https://zen-browser.app";
+        headers["X-Title"] = "Zen AI Commander";
+      }
+      const res = await fetch(`${url}/models`, { method: "GET", headers, signal: controller.signal });
+      clearTimeout(timer);
+      if (res.ok) {
+        let countText = "";
+        try {
+          const data = await res.json();
+          if (Array.isArray(data?.data)) countText = ` · ${data.data.length} models`;
+        } catch {}
+        testConnStatus.textContent = `Connected${countText}`;
+        testConnStatus.dataset.state = "ok";
+      } else {
+        testConnStatus.textContent = `HTTP ${res.status} — check key or URL`;
+        testConnStatus.dataset.state = "err";
+      }
+    } catch (err) {
+      testConnStatus.textContent = err?.name === "AbortError" ? "Timed out (5.5s)" : "Connection failed";
+      testConnStatus.dataset.state = "err";
+    } finally {
+      testConnBtn.disabled = false;
     }
   }
 
   function saveSettings() {
-    setStrPref("provider", providerSelect.value);
+    const prov = providerSelect.value || "deepseek";
+    setStrPref("provider", prov);
     setStrPref("baseUrl", baseUrlInput.value.trim());
     setStrPref("model", modelInput.value.trim());
-    setStrPref("apiKey", apiKeyInput.value.trim());
+    setStrPref(`apiKey.${prov}`, apiKeyInput.value.trim());
     setStrPref("shortcut", shortcutInput.value.trim() || "Alt+Shift+K");
     setIntPref("confirmThreshold", Math.max(1, Number(thresholdInput.value) || 3));
     setStrPref("accent", selectedAccent);
     if (syncFolderCheckbox) setBoolPref("syncFolderColor", syncFolderCheckbox.checked);
+
+    const toolbarBtn = document.getElementById(BUTTON_ID);
+    if (toolbarBtn) toolbarBtn.setAttribute("tooltiptext", `Zen AI Commander (${getConfig().shortcut})`);
+
     updateModelSelectorUI();
     applyThemeAccent();
-    toggleSettings(false);
-    promptInput.focus();
+    setViewMode(conversation.length ? "chat" : "home");
+    showToast("Settings saved");
+    promptInput?.focus();
   }
 
-  // ---------------- Build Command Palette Panel ----------------
+  // ---------------- Build Redesigned Panel ----------------
 
   function buildPanel() {
     panel = document.createXULElement("panel");
@@ -1775,38 +2697,118 @@
     panel.setAttribute("noautohide", "false");
     panel.setAttribute("consumeoutsideclicks", "false");
 
-    const shell = make("div", { class: "zac-shell" });
+    shell = make("div", { class: "zac-shell zac-mode-home" });
 
-    // Header Pill (inspired by Zen Tab Group Colors folder header)
+    // Top luminous accent hairline
+    const accentEdge = make("div", { class: "zac-accent-edge" });
+
+    // Sleek Header Bar
     const header = make("div", { class: "zac-header" });
     const brand = make("div", { class: "zac-brand" });
     const brandMark = make("span", { class: "zac-brand-mark" });
-    brandMark.append(icon("sparkle", 14));
-    folderPill = make("span", { class: "zac-live-pill" });
+    brandMark.append(icon("sparkle", 13));
+
+    folderPill = make("button", { class: "zac-live-pill", type: "button" });
+    folderPill.addEventListener("click", () => {
+      if (viewMode === "settings") return;
+      attachCurrentContext();
+      promptInput?.focus();
+    });
+
     brand.append(brandMark, make("span", { class: "zac-brand-title", text: "Zen AI" }), folderPill);
 
     const headerActions = make("div", { class: "zac-header-actions" });
-    const clearBtn = make("button", { class: "zac-icon-btn", type: "button", title: "New chat" });
-    clearBtn.append(icon("trash", 14));
-    clearBtn.addEventListener("click", clearConversation);
+
+    const newChatBtn = make("button", { class: "zac-icon-btn", type: "button", title: "New chat (Ctrl+L)" });
+    newChatBtn.append(icon("plus", 14));
+    newChatBtn.addEventListener("click", clearConversation);
+
+    expandBtn = make("button", { class: "zac-icon-btn", type: "button", title: "Expand view" });
+    expandBtn.append(icon("expand", 13));
+    expandBtn.addEventListener("click", () => toggleExpanded());
 
     const gearBtn = make("button", { class: "zac-icon-btn", type: "button", title: "Settings" });
     gearBtn.append(icon("gear", 14));
-    gearBtn.addEventListener("click", () => toggleSettings());
+    gearBtn.addEventListener("click", () => {
+      if (viewMode === "settings") setViewMode(conversation.length ? "chat" : "home");
+      else setViewMode("settings");
+    });
 
     const closeBtn = make("button", { class: "zac-icon-btn", type: "button", title: "Close (Esc)" });
     closeBtn.append(icon("close", 14));
     closeBtn.addEventListener("click", () => panel.hidePopup());
 
-    headerActions.append(clearBtn, gearBtn, closeBtn);
+    headerActions.append(newChatBtn, expandBtn, gearBtn, closeBtn);
     header.append(brand, headerActions);
 
-    // Settings Drawer
-    settingsDrawer = make("div", { class: "zac-settings" });
-    settingsDrawer.style.display = "none";
+    // ---- View 1: Compact Spotlight Home ----
+    homeView = make("div", { class: "zac-home" });
 
-    const makeField = (labelText, inputEl) => {
-      const wrap = make("label", { class: "zac-field" });
+    homeContextRow = make("div", { class: "zac-home-ctx" });
+    homeView.append(homeContextRow);
+
+    const cmdSection = make("div", { class: "zac-home-section" });
+    const cmdHead = make("div", { class: "zac-section-label" });
+    cmdHead.append(
+      make("span", { text: "Quick Commands" }),
+      make("span", { class: "zac-kbd-hint", text: "Type / for commands · @ to attach tabs" })
+    );
+    const cmdGrid = make("div", { class: "zac-cmd-grid" });
+    for (const cmd of COMMANDS.filter((c) => c.prompt)) {
+      const card = make("button", { class: "zac-cmd-card", type: "button" });
+      const top = make("div", { class: "zac-cmd-card-top" });
+      const ic = make("span", { class: "zac-cmd-icon" });
+      ic.append(icon(cmd.icon, 13));
+      top.append(ic, make("span", { class: "zac-cmd-slash", text: `/${cmd.id}` }));
+      card.append(
+        top,
+        make("div", { class: "zac-cmd-label", text: cmd.label }),
+        make("div", { class: "zac-cmd-sub", text: cmd.sub })
+      );
+      card.addEventListener("click", () => executeSlashCommand(cmd));
+      cmdGrid.append(card);
+    }
+    cmdSection.append(cmdHead, cmdGrid);
+    homeView.append(cmdSection);
+
+    recentsSection = make("div", { class: "zac-home-section zac-recents" });
+    recentsSection.style.display = "none";
+    const recHead = make("div", { class: "zac-section-label" });
+    recHead.append(make("span", { text: "Recent" }), make("span", { class: "zac-kbd-hint", text: "↑ in composer" }));
+    recentsList = make("div", { class: "zac-recents-list" });
+    recentsSection.append(recHead, recentsList);
+    homeView.append(recentsSection);
+
+    // ---- View 2: Conversation Thread ----
+    chatView = make("div", { class: "zac-chat-view" });
+    chatView.style.display = "none";
+
+    chatScroller = make("div", { class: "zac-scroller" });
+    chatScroller.addEventListener("scroll", updateScrollButton, { passive: true });
+
+    scrollDownBtn = make("button", { class: "zac-scroll-fab", type: "button", title: "Jump to latest" });
+    scrollDownBtn.append(icon("arrowDown", 13));
+    scrollDownBtn.style.display = "none";
+    scrollDownBtn.addEventListener("click", () => scrollChatToBottom(true));
+
+    chatView.append(chatScroller, scrollDownBtn);
+
+    // ---- View 3: Full Settings View ----
+    settingsView = make("div", { class: "zac-settings" });
+    settingsView.style.display = "none";
+
+    const setTop = make("div", { class: "zac-settings-head" });
+    const backBtn = make("button", { class: "zac-ghost-btn", type: "button" });
+    backBtn.append(icon("back", 13), make("span", { text: "Back" }));
+    backBtn.addEventListener("click", () => {
+      applyThemeAccent();
+      setViewMode(conversation.length ? "chat" : "home");
+      promptInput?.focus();
+    });
+    setTop.append(backBtn, make("span", { class: "zac-settings-title", text: "Settings & Providers" }));
+
+    const makeField = (labelText, inputEl, spanFull = false) => {
+      const wrap = make("div", { class: `zac-field${spanFull ? " zac-field-full" : ""}` });
       wrap.append(make("span", { class: "zac-field-label", text: labelText }), inputEl);
       return wrap;
     };
@@ -1816,16 +2818,33 @@
       providerSelect.append(make("option", { value: key, text: info.label }));
     }
     providerSelect.addEventListener("change", () => {
-      const p = PROVIDERS[providerSelect.value];
-      if (p && providerSelect.value !== "custom") {
+      const key = providerSelect.value;
+      const p = PROVIDERS[key];
+      if (p && key !== "custom") {
         baseUrlInput.value = p.baseUrl;
         modelInput.value = p.model;
+      }
+      apiKeyInput.value = getStrPref(`apiKey.${key}`, "");
+      if (testConnStatus) {
+        testConnStatus.textContent = "";
+        testConnStatus.dataset.state = "";
       }
     });
 
     baseUrlInput = make("input", { class: "zac-input", type: "text", placeholder: "https://api.deepseek.com/v1" });
     modelInput = make("input", { class: "zac-input", type: "text", placeholder: "deepseek-chat" });
-    apiKeyInput = make("input", { class: "zac-input", type: "password", placeholder: "sk-..." });
+
+    const keyWrap = make("div", { class: "zac-key-wrap" });
+    apiKeyInput = make("input", { class: "zac-input zac-key-input", type: "password", placeholder: "Stored locally per provider" });
+    keyToggleBtn = make("button", { class: "zac-key-toggle", type: "button", title: "Show / hide key" });
+    keyToggleBtn.append(icon("eye", 13));
+    keyToggleBtn.addEventListener("click", () => {
+      const show = apiKeyInput.type === "password";
+      apiKeyInput.type = show ? "text" : "password";
+      keyToggleBtn.replaceChildren(icon(show ? "eyeOff" : "eye", 13));
+    });
+    keyWrap.append(apiKeyInput, keyToggleBtn);
+
     shortcutInput = make("input", { class: "zac-input", type: "text", placeholder: "Alt+Shift+K" });
     thresholdInput = make("input", { class: "zac-input", type: "number", min: "1", max: "50", value: "3" });
 
@@ -1833,16 +2852,22 @@
     grid.append(
       makeField("Provider", providerSelect),
       makeField("Model", modelInput),
-      makeField("Base URL", baseUrlInput),
-      makeField("API Key (local pref)", apiKeyInput),
-      makeField("Shortcut", shortcutInput),
+      makeField("Base URL", baseUrlInput, true),
+      makeField("API Key (per provider, local pref)", keyWrap, true),
+      makeField("Global Shortcut", shortcutInput),
       makeField("Confirm closing ≥ N tabs", thresholdInput)
     );
 
-    // Accent Theme Row (inspired by Zen Tab Group Colors swatch picker)
+    const connRow = make("div", { class: "zac-conn-row" });
+    testConnBtn = make("button", { class: "zac-btn zac-btn-outline", type: "button" });
+    testConnBtn.append(icon("plug", 12), make("span", { text: "Test Connection" }));
+    testConnBtn.addEventListener("click", testProviderConnection);
+    testConnStatus = make("span", { class: "zac-conn-status" });
+    connRow.append(testConnBtn, testConnStatus);
+
     const themeRow = make("div", { class: "zac-theme-row" });
     const themeTop = make("div", { class: "zac-theme-top" });
-    themeTop.append(make("span", { class: "zac-field-label", text: "Accent Color" }));
+    themeTop.append(make("span", { class: "zac-field-label", text: "Accent Palette" }));
 
     const syncLabel = make("label", { class: "zac-sync-toggle" });
     syncFolderCheckbox = make("input", { type: "checkbox" });
@@ -1850,7 +2875,7 @@
       if (syncFolderCheckbox.checked) applyThemeAccent();
       else applyThemeAccent(selectedAccent);
     });
-    syncLabel.append(syncFolderCheckbox, make("span", { text: "Sync with active folder color" }));
+    syncLabel.append(syncFolderCheckbox, make("span", { text: "Sync with active Zen folder" }));
     themeTop.append(syncLabel);
 
     const swatchRow = make("div", { class: "zac-palette" });
@@ -1861,8 +2886,7 @@
       sw.addEventListener("click", () => {
         selectedAccent = color;
         swatchRow.querySelectorAll(".zac-swatch").forEach((s) => s.classList.toggle("selected", s === sw));
-        if (syncFolderCheckbox && !syncFolderCheckbox.checked) applyThemeAccent(color);
-        else applyThemeAccent(color);
+        applyThemeAccent(color);
       });
       swatchRow.append(sw);
     }
@@ -1870,107 +2894,252 @@
 
     const setFooter = make("div", { class: "zac-settings-footer" });
     const cancelBtn = make("button", { class: "zac-btn zac-btn-outline", type: "button", text: "Cancel" });
-    cancelBtn.addEventListener("click", () => toggleSettings(false));
-    const saveBtn = make("button", { class: "zac-btn zac-btn-primary", type: "button", text: "Save" });
+    cancelBtn.addEventListener("click", () => {
+      applyThemeAccent();
+      setViewMode(conversation.length ? "chat" : "home");
+      promptInput?.focus();
+    });
+    const saveBtn = make("button", { class: "zac-btn zac-btn-primary", type: "button", text: "Save Changes" });
     saveBtn.addEventListener("click", saveSettings);
     setFooter.append(cancelBtn, saveBtn);
-    settingsDrawer.append(grid, themeRow, setFooter);
 
-    // Main Thread Viewport (Empty State + Message Scroller)
-    const bodyWrap = make("div", { class: "zac-body" });
+    settingsView.append(setTop, grid, connRow, themeRow, setFooter);
 
-    emptyState = make("div", { class: "zac-empty" });
-    emptyState.append(
-      make("div", { class: "zac-empty-title", text: "What would you like to do?" }),
-      make("div", { class: "zac-empty-sub", text: "Control Zen tabs, organize folders, or summarize pages." })
-    );
-
-    const suggestionGrid = make("div", { class: "zac-suggestions" });
-    for (const item of SUGGESTIONS) {
-      const chip = make("button", { class: "zac-suggestion", type: "button" });
-      chip.append(icon(item.icon, 13), make("span", { text: item.label }));
-      chip.addEventListener("click", () => runUserPrompt(item.prompt));
-      suggestionGrid.append(chip);
-    }
-    emptyState.append(suggestionGrid);
-
-    chatScroller = make("div", { class: "zac-scroller" });
+    // ---- Confirmation Slot ----
     confirmSlot = make("div", { class: "zac-confirm-slot" });
     confirmSlot.style.display = "none";
 
-    bodyWrap.append(emptyState, chatScroller, confirmSlot);
+    // ---- Toast Bar ----
+    toastEl = make("div", { class: "zac-toast" });
 
-    // shadcn Pattern: Prompt Input Card (Textarea + Inline Model Selector + Context Pill + Send)
-    const composerWrap = make("div", { class: "zac-composer-wrap" });
+    // ---- Composer Dock (with Floating Popover + Context Chips) ----
+    composerWrap = make("div", { class: "zac-composer-wrap" });
+
+    commandMenu = make("div", { class: "zac-popover" });
+    commandMenu.style.display = "none";
+
     const composer = make("div", { class: "zac-composer" });
+
+    chipsBar = make("div", { class: "zac-chips-bar" });
+    chipsBar.style.display = "none";
 
     promptInput = make("textarea", {
       class: "zac-textarea",
       rows: "1",
-      placeholder: "Ask anything… e.g. 'YouTube tabs 5k open karanna' or 'Summarize this tab'"
+      placeholder: "Ask anything… / commands · @ attach tab or folder"
     });
-    promptInput.addEventListener("input", autoResizePrompt);
+    promptInput.addEventListener("input", () => {
+      autoResizePrompt();
+      syncInputTriggers();
+    });
+    promptInput.addEventListener("click", syncInputTriggers);
     promptInput.addEventListener("keydown", (e) => {
+      // Command / Mention / Model menu navigation
+      if (menuMode && menuItems.length) {
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          menuIndex = (menuIndex + 1) % menuItems.length;
+          highlightMenuRow();
+          return;
+        }
+        if (e.key === "ArrowUp") {
+          e.preventDefault();
+          menuIndex = (menuIndex - 1 + menuItems.length) % menuItems.length;
+          highlightMenuRow();
+          return;
+        }
+        if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
+          e.preventDefault();
+          selectMenuItem(menuIndex);
+          return;
+        }
+        if (e.key === "Escape") {
+          e.preventDefault();
+          closeMenu();
+          return;
+        }
+      }
+
+      // Prompt history cycling with Up / Down when composer is empty or browsing history
+      if (!menuMode && e.key === "ArrowUp" && promptInput.selectionStart === 0 && promptInput.selectionEnd === 0) {
+        const recents = getRecents();
+        if (recents.length && (!promptInput.value || historyIndex >= 0)) {
+          e.preventDefault();
+          if (historyIndex < 0) historyDraft = promptInput.value;
+          historyIndex = Math.min(recents.length - 1, historyIndex + 1);
+          promptInput.value = recents[historyIndex];
+          autoResizePrompt();
+          return;
+        }
+      }
+      if (!menuMode && e.key === "ArrowDown" && historyIndex >= 0) {
+        const recents = getRecents();
+        e.preventDefault();
+        historyIndex -= 1;
+        promptInput.value = historyIndex < 0 ? historyDraft : recents[historyIndex];
+        autoResizePrompt();
+        return;
+      }
+
+      // Backspace on empty input removes last attached chip
+      if (e.key === "Backspace" && !promptInput.value && attachedContexts.length) {
+        attachedContexts.pop();
+        renderAttachmentChips();
+        return;
+      }
+
+      // Quick shortcuts inside composer
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "m") {
+        e.preventDefault();
+        openModelMenu();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "l") {
+        e.preventDefault();
+        clearConversation();
+        return;
+      }
+
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
         runUserPrompt(promptInput.value);
-      } else if (e.key === "Escape") {
+        return;
+      }
+
+      if (e.key === "Escape") {
         e.preventDefault();
-        if (modelMenuOpen) toggleModelMenu(false);
-        else panel.hidePopup();
+        handleEscapeKey();
       }
     });
 
     const composerBar = make("div", { class: "zac-composer-bar" });
     const composerLeft = make("div", { class: "zac-composer-left" });
 
-    const modelSelectorWrap = make("div", { class: "zac-model-wrap" });
+    const slashBtn = make("button", { class: "zac-tool-pill", type: "button", title: "Slash commands (/)" });
+    slashBtn.append(icon("slash", 12));
+    slashBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (menuMode === "slash") {
+        closeMenu();
+      } else {
+        if (!promptInput.value.trim()) {
+          promptInput.value = "/";
+          autoResizePrompt();
+          promptInput.setSelectionRange(1, 1);
+          openSlashMenu("");
+        } else {
+          openSlashMenu("");
+        }
+      }
+      promptInput.focus();
+    });
+
+    const mentionBtn = make("button", { class: "zac-tool-pill", type: "button", title: "Attach tab or folder (@)" });
+    mentionBtn.append(icon("at", 12));
+    mentionBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (menuMode === "mention") {
+        closeMenu();
+      } else {
+        const val = promptInput.value;
+        const pos = promptInput.selectionStart ?? val.length;
+        const needsSpace = pos > 0 && !/\s/.test(val[pos - 1]);
+        const ins = needsSpace ? " @" : "@";
+        promptInput.value = val.slice(0, pos) + ins + val.slice(pos);
+        const nextPos = pos + ins.length;
+        promptInput.setSelectionRange(nextPos, nextPos);
+        autoResizePrompt();
+        openMentionMenu("", { start: nextPos - 1, end: nextPos });
+      }
+      promptInput.focus();
+    });
+
     modelSelectorBtn = make("button", { class: "zac-model-trigger", type: "button" });
     modelSelectorBtn.addEventListener("click", (e) => {
       e.stopPropagation();
-      toggleModelMenu();
+      openModelMenu();
     });
-    modelPopover = make("div", { class: "zac-model-menu" });
-    modelPopover.style.display = "none";
-    modelSelectorWrap.append(modelSelectorBtn, modelPopover);
 
     contextBadge = make("span", { class: "zac-context-pill" });
-    composerLeft.append(modelSelectorWrap, contextBadge);
+    composerLeft.append(slashBtn, mentionBtn, modelSelectorBtn, contextBadge);
 
-    sendBtn = make("button", { class: "zac-send-btn", type: "button", title: "Send message (Enter)" });
-    sendBtn.append(icon("arrowUp", 15));
+    sendBtn = make("button", { class: "zac-send-btn", type: "button", title: "Send (Enter)" });
+    sendBtn.append(icon("arrowUp", 14));
     sendBtn.addEventListener("click", () => {
       if (isBusy && activeAbort) activeAbort.abort();
       else runUserPrompt(promptInput.value);
     });
 
     composerBar.append(composerLeft, sendBtn);
-    composer.append(promptInput, composerBar);
-    composerWrap.append(composer);
+    composer.append(chipsBar, promptInput, composerBar);
+    composerWrap.append(commandMenu, composer);
 
-    shell.addEventListener("click", () => {
-      if (modelMenuOpen) toggleModelMenu(false);
+    const stage = make("div", { class: "zac-stage" });
+    stage.append(homeView, chatView, settingsView, confirmSlot, toastEl);
+
+    shell.addEventListener("click", (e) => {
+      if (menuMode && !commandMenu.contains(e.target) && !modelSelectorBtn.contains(e.target)) {
+        closeMenu();
+      }
     });
 
-    const cardBody = make("div", { class: "zac-card-body" });
-    cardBody.append(settingsDrawer, bodyWrap, composerWrap);
+    shell.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && e.target !== promptInput) {
+        e.preventDefault();
+        handleEscapeKey();
+      }
+    });
 
-    shell.append(header, cardBody);
+    shell.append(accentEdge, header, stage, composerWrap);
     panel.append(shell);
 
     panel.addEventListener("popupshown", () => {
       applyThemeAccent();
       updateModelSelectorUI();
-      promptInput.focus();
+      if (viewMode === "home") {
+        refreshHomeContext();
+        renderRecents();
+      }
+      if (viewMode !== "settings") promptInput.focus();
     });
 
     panel.addEventListener("popuphidden", () => {
-      toggleModelMenu(false);
+      closeMenu();
       resolveConfirm(false);
     });
 
     (document.getElementById("mainPopupSet") || document.documentElement).append(panel);
     syncSettingsUI();
+    setViewMode("home");
+  }
+
+  function handleEscapeKey() {
+    if (menuMode) {
+      closeMenu();
+      return;
+    }
+    if (pendingConfirmResolver) {
+      resolveConfirm(false);
+      return;
+    }
+    if (viewMode === "settings") {
+      applyThemeAccent();
+      setViewMode(conversation.length ? "chat" : "home");
+      promptInput?.focus();
+      return;
+    }
+    if (isBusy && activeAbort) {
+      const now = Date.now();
+      if (now - lastEscTime < 900) {
+        activeAbort.abort();
+        lastEscTime = 0;
+      } else {
+        lastEscTime = now;
+        showToast("Press Esc again to stop generation");
+      }
+      return;
+    }
+    panel?.hidePopup();
   }
 
   function openCommander() {
@@ -1980,9 +3149,9 @@
       return;
     }
 
-    const panelWidth = 600;
+    const panelWidth = isExpanded ? 760 : 600;
     const x = Math.round(window.screenX + Math.max(20, (window.outerWidth - panelWidth) / 2));
-    const y = Math.round(window.screenY + Math.max(68, Math.min(124, window.outerHeight * 0.13)));
+    const y = Math.round(window.screenY + Math.max(64, Math.min(118, window.outerHeight * 0.12)));
     panel.openPopupAtScreen(x, y, false);
   }
 
@@ -2029,6 +3198,8 @@
   }
 
   function init() {
+    migrateLegacyKey();
+
     window.addEventListener("keydown", (e) => {
       if (matchesShortcut(e, getConfig().shortcut)) {
         e.preventDefault();
@@ -2041,6 +3212,7 @@
       if (panel?.state === "open") {
         applyThemeAccent();
         updateContextIndicator();
+        if (viewMode === "home") refreshHomeContext();
       }
     });
 
