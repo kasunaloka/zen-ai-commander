@@ -16,6 +16,11 @@
   const ZTGC_PREF = "extensions.zentabgroupcolors.map";
   const MAX_TOOL_ROUNDS = 5;
 
+  const ACCENT_PRESETS = [
+    "#8B7CFF", "#A8BCFF", "#FFB078", "#CC96FC",
+    "#8AEB82", "#F38BD1", "#FF8989", "#FFDC72", "#80DDE2"
+  ];
+
   const PROVIDERS = {
     deepseek: {
       label: "DeepSeek",
@@ -310,6 +315,31 @@
     Services.prefs.setIntPref(PREF_PREFIX + name, Number(value) || 0);
   }
 
+  function getBoolPref(name, fallback = true) {
+    try {
+      return Services.prefs.getBoolPref(PREF_PREFIX + name, fallback);
+    } catch {
+      return fallback;
+    }
+  }
+
+  function setBoolPref(name, value) {
+    Services.prefs.setBoolPref(PREF_PREFIX + name, Boolean(value));
+  }
+
+  function validHex(value) {
+    return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value.trim());
+  }
+
+  function getContrastColor(hex) {
+    if (!validHex(hex)) return "#171717";
+    const r = parseInt(hex.slice(1, 3), 16);
+    const g = parseInt(hex.slice(3, 5), 16);
+    const b = parseInt(hex.slice(5, 7), 16);
+    const yiq = (r * 299 + g * 587 + b * 114) / 1000;
+    return yiq >= 150 ? "#171717" : "#F8F9FA";
+  }
+
   function getConfig() {
     const providerKey = getStrPref("provider", "deepseek");
     const preset = PROVIDERS[providerKey] || PROVIDERS.deepseek;
@@ -318,7 +348,10 @@
     const apiKey = getStrPref("apiKey", "").trim();
     const shortcut = getStrPref("shortcut", "Alt+Shift+K") || "Alt+Shift+K";
     const confirmThreshold = Math.max(1, getIntPref("confirmThreshold", 3));
-    return { providerKey, preset, baseUrl, model, apiKey, shortcut, confirmThreshold };
+    const rawAccent = getStrPref("accent", ACCENT_PRESETS[0]);
+    const accent = validHex(rawAccent) ? rawAccent.trim().toUpperCase() : ACCENT_PRESETS[0];
+    const syncFolderColor = getBoolPref("syncFolderColor", true);
+    return { providerKey, preset, baseUrl, model, apiKey, shortcut, confirmThreshold, accent, syncFolderColor };
   }
 
   // ---------------- DOM Helpers ----------------
@@ -1160,6 +1193,59 @@
   let modelSelectorBtn;
   let modelPopover;
   let contextBadge;
+  let folderPill;
+  let syncFolderCheckbox;
+  let selectedAccent = ACCENT_PRESETS[0];
+
+  function resolveActiveFolderTheme() {
+    const cfg = getConfig();
+    const folder = gBrowser.selectedTab?.closest?.("zen-folder") || null;
+    const folderName = folder ? getFolderLabel(folder) : null;
+
+    if (cfg.syncFolderColor && folder) {
+      const inlineColor =
+        folder.style.getPropertyValue("--ztgc-folder-color")?.trim() ||
+        folder.style.getPropertyValue("--zen-primary-color")?.trim();
+      if (validHex(inlineColor)) {
+        return { color: inlineColor.toUpperCase(), folderName, synced: true };
+      }
+
+      if (folder.id) {
+        try {
+          const map = JSON.parse(Services.prefs.getStringPref(ZTGC_PREF, "{}")) || {};
+          const entry = map[folder.id];
+          const savedColor = typeof entry === "string" ? entry : entry?.color;
+          if (validHex(savedColor)) {
+            return { color: savedColor.toUpperCase(), folderName, synced: true };
+          }
+        } catch {}
+      }
+    }
+
+    return { color: cfg.accent, folderName, synced: false };
+  }
+
+  function applyThemeAccent(overrideColor = null) {
+    if (!panel) return;
+    const resolved = overrideColor && validHex(overrideColor)
+      ? { color: overrideColor.toUpperCase(), folderName: resolveActiveFolderTheme().folderName, synced: false }
+      : resolveActiveFolderTheme();
+
+    panel.style.setProperty("--zac-accent", resolved.color);
+    panel.style.setProperty("--zac-accent-fg", getContrastColor(resolved.color));
+
+    if (folderPill) {
+      folderPill.replaceChildren(
+        icon(resolved.folderName ? "folder" : "sparkle", 11),
+        make("span", { text: resolved.folderName || "All Tabs" })
+      );
+      folderPill.title = resolved.synced
+        ? `Synced with "${resolved.folderName}" folder color (${resolved.color})`
+        : resolved.folderName
+          ? `Active folder: ${resolved.folderName}`
+          : "Active context: all open tabs";
+    }
+  }
 
   let conversation = [];
   let isBusy = false;
@@ -1459,8 +1545,9 @@
 
       const card = make("div", { class: "zac-confirm-card" });
       const head = make("div", { class: "zac-confirm-head" });
-      head.append(icon("alert", 14), make("span", { text: title }));
+      head.append(icon("alert", 13), make("span", { text: title }));
 
+      const inner = make("div", { class: "zac-confirm-inner" });
       const body = make("pre", { class: "zac-confirm-body", text: details || "" });
       const footer = make("div", { class: "zac-confirm-footer" });
 
@@ -1475,7 +1562,8 @@
       okBtn.addEventListener("click", () => resolveConfirm(true));
 
       footer.append(denyBtn, okBtn);
-      card.append(head, body, footer);
+      inner.append(body, footer);
+      card.append(head, inner);
       confirmSlot.append(card);
       confirmSlot.style.display = "block";
       scrollChatToBottom();
@@ -1645,7 +1733,13 @@
     apiKeyInput.value = cfg.apiKey;
     shortcutInput.value = cfg.shortcut;
     thresholdInput.value = String(cfg.confirmThreshold);
+    selectedAccent = cfg.accent;
+    if (syncFolderCheckbox) syncFolderCheckbox.checked = cfg.syncFolderColor;
+    panel?.querySelectorAll(".zac-swatch").forEach((sw) => {
+      sw.classList.toggle("selected", sw.dataset.color.toUpperCase() === selectedAccent.toUpperCase());
+    });
     updateModelSelectorUI();
+    applyThemeAccent();
   }
 
   function toggleSettings(forceState) {
@@ -1664,7 +1758,10 @@
     setStrPref("apiKey", apiKeyInput.value.trim());
     setStrPref("shortcut", shortcutInput.value.trim() || "Alt+Shift+K");
     setIntPref("confirmThreshold", Math.max(1, Number(thresholdInput.value) || 3));
+    setStrPref("accent", selectedAccent);
+    if (syncFolderCheckbox) setBoolPref("syncFolderColor", syncFolderCheckbox.checked);
     updateModelSelectorUI();
+    applyThemeAccent();
     toggleSettings(false);
     promptInput.focus();
   }
@@ -1680,12 +1777,13 @@
 
     const shell = make("div", { class: "zac-shell" });
 
-    // Header
+    // Header Pill (inspired by Zen Tab Group Colors folder header)
     const header = make("div", { class: "zac-header" });
     const brand = make("div", { class: "zac-brand" });
     const brandMark = make("span", { class: "zac-brand-mark" });
-    brandMark.append(icon("sparkle", 13));
-    brand.append(brandMark, make("span", { class: "zac-brand-title", text: "Zen AI" }));
+    brandMark.append(icon("sparkle", 14));
+    folderPill = make("span", { class: "zac-live-pill" });
+    brand.append(brandMark, make("span", { class: "zac-brand-title", text: "Zen AI" }), folderPill);
 
     const headerActions = make("div", { class: "zac-header-actions" });
     const clearBtn = make("button", { class: "zac-icon-btn", type: "button", title: "New chat" });
@@ -1741,13 +1839,42 @@
       makeField("Confirm closing ≥ N tabs", thresholdInput)
     );
 
+    // Accent Theme Row (inspired by Zen Tab Group Colors swatch picker)
+    const themeRow = make("div", { class: "zac-theme-row" });
+    const themeTop = make("div", { class: "zac-theme-top" });
+    themeTop.append(make("span", { class: "zac-field-label", text: "Accent Color" }));
+
+    const syncLabel = make("label", { class: "zac-sync-toggle" });
+    syncFolderCheckbox = make("input", { type: "checkbox" });
+    syncFolderCheckbox.addEventListener("change", () => {
+      if (syncFolderCheckbox.checked) applyThemeAccent();
+      else applyThemeAccent(selectedAccent);
+    });
+    syncLabel.append(syncFolderCheckbox, make("span", { text: "Sync with active folder color" }));
+    themeTop.append(syncLabel);
+
+    const swatchRow = make("div", { class: "zac-palette" });
+    for (const color of ACCENT_PRESETS) {
+      const sw = make("button", { class: "zac-swatch", type: "button", title: color });
+      sw.dataset.color = color;
+      sw.style.background = color;
+      sw.addEventListener("click", () => {
+        selectedAccent = color;
+        swatchRow.querySelectorAll(".zac-swatch").forEach((s) => s.classList.toggle("selected", s === sw));
+        if (syncFolderCheckbox && !syncFolderCheckbox.checked) applyThemeAccent(color);
+        else applyThemeAccent(color);
+      });
+      swatchRow.append(sw);
+    }
+    themeRow.append(themeTop, swatchRow);
+
     const setFooter = make("div", { class: "zac-settings-footer" });
     const cancelBtn = make("button", { class: "zac-btn zac-btn-outline", type: "button", text: "Cancel" });
     cancelBtn.addEventListener("click", () => toggleSettings(false));
     const saveBtn = make("button", { class: "zac-btn zac-btn-primary", type: "button", text: "Save" });
     saveBtn.addEventListener("click", saveSettings);
     setFooter.append(cancelBtn, saveBtn);
-    settingsDrawer.append(grid, setFooter);
+    settingsDrawer.append(grid, themeRow, setFooter);
 
     // Main Thread Viewport (Empty State + Message Scroller)
     const bodyWrap = make("div", { class: "zac-body" });
@@ -1825,10 +1952,14 @@
       if (modelMenuOpen) toggleModelMenu(false);
     });
 
-    shell.append(header, settingsDrawer, bodyWrap, composerWrap);
+    const cardBody = make("div", { class: "zac-card-body" });
+    cardBody.append(settingsDrawer, bodyWrap, composerWrap);
+
+    shell.append(header, cardBody);
     panel.append(shell);
 
     panel.addEventListener("popupshown", () => {
+      applyThemeAccent();
       updateModelSelectorUI();
       promptInput.focus();
     });
@@ -1905,6 +2036,13 @@
         openCommander();
       }
     }, true);
+
+    gBrowser.tabContainer?.addEventListener("TabSelect", () => {
+      if (panel?.state === "open") {
+        applyThemeAccent();
+        updateContextIndicator();
+      }
+    });
 
     injectToolbarButton();
     setTimeout(injectToolbarButton, 1200);

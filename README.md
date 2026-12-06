@@ -2,9 +2,10 @@
 
 An agentic AI command palette for **Zen Browser** (Sine / Cosine) styled after **shadcn/ui AI Elements** — powered by **DeepSeek** or any OpenAI-compatible API (OpenRouter, OpenAI, Gemini, or local Ollama).
 
-## Features & AI Elements Patterns
+## Features & UI/UX Design
 
-- **shadcn/ui Design System** — Adaptive Zinc neutral dark & light tokens, crisp 1px hairlines, subtle focus rings, and Lucide stroke icons.
+- **Tab Group Colors × shadcn/ui AI Elements** — Mirrors Zen Tab Group Colors' signature silhouette (solid colored top header pill with auto-contrast text + `1.5px` soft tinted card outline + pastel swatch picker) combined with shadcn/ui AI Elements agentic patterns.
+- **Dynamic Active-Folder Color Sync** — Automatically adapts its header pill, card outline, user bubbles, focus ring, and send button to match whichever colored Zen folder your active tab belongs to (toggleable in Settings, with 9 pastel fallback swatches).
 - **Live SSE Streaming + Shimmer** — Responses stream token-by-token into a clean `Chat` / `Message Scroller` thread with animated shimmer states.
 - **Collapsible `Trace` (`Reasoning` & `Tool`)** — DeepSeek reasoning (`deepseek-reasoner` / R1) renders in an expandable **Reasoning** trace, and every browser tool call renders as a collapsible **Tool** trace with live spinner/status icons and expandable JSON Input/Output inspector.
 - **Clickable `Sources`** — When summarizing tabs or folders, read pages appear as clickable source pills that jump straight to that tab in Zen Browser.
