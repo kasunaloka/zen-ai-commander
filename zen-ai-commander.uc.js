@@ -285,8 +285,8 @@
 
   const ICONS = {
     sparkle: [
-      ["path", { d: "M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" }],
-      ["path", { d: "M19 3l.8 2.2L22 6l-2.2.8L19 9l-.8-2.2L16 6l2.2-.8z" }]
+      ["circle", { cx: "12", cy: "12", r: "9" }],
+      ["path", { d: "M8.5 8.8h7l-7 6.4h7" }]
     ],
     gear: [
       ["circle", { cx: "12", cy: "12", r: "3" }],
@@ -1702,7 +1702,6 @@
   let headerTitle;
   let headerSub;
   let folderPill;
-  let expandBtn;
   let gearBtn;
   let homeView;
   let homeGreeting;
@@ -1755,7 +1754,6 @@
   let attachedContexts = [];
   let pendingUndoNotes = [];
   let isBusy = false;
-  let isExpanded = false;
   let viewMode = "home"; // "home" | "chat" | "settings"
   let menuMode = null; // null | "slash" | "mention" | "model"
   let menuItems = [];
@@ -1930,8 +1928,7 @@
   function getEffectivePanelWidth(uiSizeOverride = null) {
     const key = (uiSizeOverride && UI_SIZES[uiSizeOverride]) ? uiSizeOverride : getConfig().uiSize;
     const baseW = (UI_SIZES[key] || UI_SIZES.default).width;
-    const target = isExpanded ? Math.max(760, baseW) : baseW;
-    return Math.min(target, Math.round(window.outerWidth * 0.92));
+    return Math.min(baseW, Math.round(window.outerWidth * 0.92));
   }
 
   function clampToBrowserWindow(x, y, uiSizeOverride = null) {
@@ -1972,16 +1969,6 @@
     panelPos.offsetX = null;
     panelPos.offsetY = null;
     movePanelClamped(x, y, uiSizeOverride);
-  }
-
-  function toggleExpanded(force) {
-    isExpanded = typeof force === "boolean" ? force : !isExpanded;
-    shell?.classList.toggle("zac-expanded", isExpanded);
-    if (expandBtn) {
-      expandBtn.replaceChildren(icon(isExpanded ? "shrink" : "expand", 13));
-      expandBtn.title = isExpanded ? "Compact view" : "Expand view";
-    }
-    recenterPanel(viewMode === "settings" ? selectedUiSize : null);
   }
 
   // ---------------- Context Attachment Chips (@-mentions) ----------------
@@ -3247,10 +3234,6 @@
     newChatBtn.append(icon("plus", 13), make("span", { text: "New" }));
     newChatBtn.addEventListener("click", clearConversation);
 
-    expandBtn = make("button", { class: "zac-icon-btn", type: "button", title: "Expand view" });
-    expandBtn.append(icon("expand", 13));
-    expandBtn.addEventListener("click", () => toggleExpanded());
-
     gearBtn = make("button", { class: "zac-icon-btn", type: "button", title: "Settings" });
     gearBtn.append(icon("gear", 14));
     gearBtn.addEventListener("click", () => {
@@ -3267,7 +3250,7 @@
     closeBtn.append(icon("close", 14));
     closeBtn.addEventListener("click", () => panel.hidePopup());
 
-    headerActions.append(newChatBtn, expandBtn, gearBtn, closeBtn);
+    headerActions.append(newChatBtn, gearBtn, closeBtn);
     const dragPill = make("div", { class: "zac-drag-pill", title: "Drag to move inside Zen · Double-click to center" });
     header.append(dragPill, brand, headerActions);
 
