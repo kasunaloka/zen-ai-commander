@@ -1471,6 +1471,7 @@
   let historyIndex = -1;
   let historyDraft = "";
   let lastEscTime = 0;
+  let panelPos = { x: 0, y: 0, customOffsetX: null, customOffsetY: null };
 
   function showToast(message, tone = "info") {
     if (!toastEl) return;
@@ -1592,12 +1593,45 @@
     }
   }
 
+  function getEffectivePanelWidth(uiSizeOverride = null) {
+    const key = (uiSizeOverride && UI_SIZES[uiSizeOverride]) ? uiSizeOverride : getConfig().uiSize;
+    const baseW = (UI_SIZES[key] || UI_SIZES.default).width;
+    const target = isExpanded ? Math.max(760, baseW) : baseW;
+    return Math.min(target, Math.round(window.outerWidth * 0.92));
+  }
+
+  function getDefaultPanelY() {
+    return Math.round(window.screenY + Math.max(64, Math.min(118, window.outerHeight * 0.12)));
+  }
+
+  function movePanelSafe(x, y) {
+    panelPos.x = Math.round(x);
+    panelPos.y = Math.round(y);
+    if (panel?.state === "open" && typeof panel.moveTo === "function") {
+      try {
+        panel.moveTo(panelPos.x, panelPos.y);
+      } catch {}
+    }
+  }
+
+  function recenterPanel(uiSizeOverride = null, resetY = false) {
+    const w = getEffectivePanelWidth(uiSizeOverride);
+    const x = Math.round(window.screenX + Math.max(16, (window.outerWidth - w) / 2));
+    const y = resetY || !panelPos.y ? getDefaultPanelY() : panelPos.y;
+    panelPos.customOffsetX = null;
+    if (resetY) panelPos.customOffsetY = null;
+    movePanelSafe(x, y);
+  }
+
   function toggleExpanded(force) {
     isExpanded = typeof force === "boolean" ? force : !isExpanded;
     shell?.classList.toggle("zac-expanded", isExpanded);
     if (expandBtn) {
       expandBtn.replaceChildren(icon(isExpanded ? "shrink" : "expand", 13));
       expandBtn.title = isExpanded ? "Compact view" : "Expand view";
+    }
+    if (panel?.state === "open") {
+      recenterPanel(viewMode === "settings" ? selectedUiSize : null);
     }
   }
 
@@ -2779,6 +2813,38 @@
     headerActions.append(newChatBtn, expandBtn, gearBtn, closeBtn);
     header.append(brand, headerActions);
 
+    // Drag header to move panel anywhere; double-click header to re-center
+    header.addEventListener("mousedown", (e) => {
+      if (e.button !== 0 || e.target.closest?.("button")) return;
+      e.preventDefault();
+      const startMouseX = e.screenX;
+      const startMouseY = e.screenY;
+      const startX = panelPos.x;
+      const startY = panelPos.y;
+      shell.classList.add("zac-dragging");
+
+      const onMove = (ev) => {
+        const nx = startX + (ev.screenX - startMouseX);
+        const ny = startY + (ev.screenY - startMouseY);
+        movePanelSafe(nx, ny);
+        panelPos.customOffsetX = nx - window.screenX;
+        panelPos.customOffsetY = ny - window.screenY;
+      };
+      const onUp = () => {
+        shell.classList.remove("zac-dragging");
+        window.removeEventListener("mousemove", onMove, true);
+        window.removeEventListener("mouseup", onUp, true);
+      };
+      window.addEventListener("mousemove", onMove, true);
+      window.addEventListener("mouseup", onUp, true);
+    });
+
+    header.addEventListener("dblclick", (e) => {
+      if (e.target.closest?.("button")) return;
+      recenterPanel(viewMode === "settings" ? selectedUiSize : null, true);
+      showToast("Window centered");
+    });
+
     // ---- View 1: Calm Centered Home (matches New Chat card + pill actions + minimal list) ----
     homeView = make("div", { class: "zac-home" });
 
@@ -2952,6 +3018,7 @@
         selectedUiSize = key;
         segBar.querySelectorAll(".zac-seg-btn").forEach((b) => b.classList.toggle("active", b === seg));
         previewAppearance();
+        recenterPanel(key);
       });
       segBar.append(seg);
     }
@@ -2991,6 +3058,7 @@
     const cancelBtn = make("button", { class: "zac-btn zac-btn-outline zac-btn-full", type: "button", text: "Cancel" });
     cancelBtn.addEventListener("click", () => {
       applyThemeAccent();
+      recenterPanel();
       setViewMode(conversation.length ? "chat" : "home");
       promptInput?.focus();
     });
@@ -3242,11 +3310,20 @@
       return;
     }
 
-    const cfg = getConfig();
-    const baseW = (UI_SIZES[cfg.uiSize] || UI_SIZES.default).width;
-    const panelWidth = isExpanded ? Math.max(760, baseW) : baseW;
-    const x = Math.round(window.screenX + Math.max(20, (window.outerWidth - panelWidth) / 2));
-    const y = Math.round(window.screenY + Math.max(64, Math.min(118, window.outerHeight * 0.12)));
+    const panelWidth = getEffectivePanelWidth();
+    let x;
+    let y;
+    if (panelPos.customOffsetX !== null && panelPos.customOffsetY !== null) {
+      const maxX = Math.max(16, window.outerWidth - 120);
+      const maxY = Math.max(40, window.outerHeight - 120);
+      x = Math.round(window.screenX + Math.max(0, Math.min(maxX, panelPos.customOffsetX)));
+      y = Math.round(window.screenY + Math.max(0, Math.min(maxY, panelPos.customOffsetY)));
+    } else {
+      x = Math.round(window.screenX + Math.max(16, (window.outerWidth - panelWidth) / 2));
+      y = getDefaultPanelY();
+    }
+    panelPos.x = x;
+    panelPos.y = y;
     panel.openPopupAtScreen(x, y, false);
   }
 

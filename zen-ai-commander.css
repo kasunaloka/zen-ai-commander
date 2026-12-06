@@ -122,6 +122,16 @@
   padding: 14px 16px 12px 20px;
   border-bottom: 1px solid var(--zac-border);
   background: var(--zac-card);
+  cursor: grab;
+  user-select: none;
+}
+
+.zac-shell.zac-dragging .zac-header {
+  cursor: grabbing;
+}
+
+.zac-shell.zac-dragging {
+  transition: none;
 }
 
 .zac-brand {
@@ -1375,12 +1385,18 @@
   color: var(--zac-text);
 }
 
-#zac-panel textarea.zac-textarea {
+#zac-panel textarea.zac-textarea,
+#zac-panel textarea.zac-textarea:focus,
+#zac-panel textarea.zac-textarea:focus-visible,
+#zac-panel textarea.zac-textarea:-moz-focusring {
   width: 100%;
   min-height: 38px;
   max-height: 130px;
   padding: 11px 14px 6px;
   border: none !important;
+  outline: none !important;
+  outline-width: 0 !important;
+  box-shadow: none !important;
   background: transparent !important;
   color: var(--zac-text);
   font-size: 1em;
