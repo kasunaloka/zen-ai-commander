@@ -518,7 +518,7 @@
     }
   }
 
-  // ---------------- Safe Markdown + shadcn Code Block Renderer ----------------
+  // ---------------- Safe Markdown & Code Block Renderer ----------------
 
   function appendInlineMarkdown(parent, text) {
     const regex = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\(https?:\/\/[^)\s]+\)|\*[^*\s][^*]*\*)/g;
@@ -1391,9 +1391,12 @@
 
   let panel;
   let shell;
+  let headerTitle;
+  let headerSub;
   let folderPill;
   let expandBtn;
   let homeView;
+  let homeGreeting;
   let homeContextRow;
   let recentsSection;
   let recentsList;
@@ -1424,8 +1427,7 @@
   let testConnStatus;
   let shortcutInput;
   let thresholdInput;
-  let syncFolderCheckbox;
-  let selectedAccent = ACCENT_PRESETS[0];
+  let wideDefaultCheckbox;
 
   // Runtime State
   let conversation = [];
@@ -1458,58 +1460,30 @@
     }, 2400);
   }
 
-  function resolveActiveFolderTheme() {
-    const cfg = getConfig();
-    const folder = gBrowser.selectedTab?.closest?.("zen-folder") || null;
-    const folderName = folder ? getFolderLabel(folder) : null;
-
-    if (cfg.syncFolderColor && folder) {
-      const inlineColor =
-        folder.style.getPropertyValue("--ztgc-folder-color")?.trim() ||
-        folder.style.getPropertyValue("--zen-primary-color")?.trim();
-      if (validHex(inlineColor)) {
-        return { color: inlineColor.toUpperCase(), folderName, synced: true };
-      }
-
-      if (folder.id) {
-        try {
-          const map = JSON.parse(Services.prefs.getStringPref(ZTGC_PREF, "{}")) || {};
-          const entry = map[folder.id];
-          const savedColor = typeof entry === "string" ? entry : entry?.color;
-          if (validHex(savedColor)) {
-            return { color: savedColor.toUpperCase(), folderName, synced: true };
-          }
-        } catch {}
-      }
-    }
-
-    return { color: cfg.accent, folderName, synced: false };
+  function getTimeGreeting() {
+    const h = new Date().getHours();
+    if (h < 12) return "Good morning!";
+    if (h < 18) return "Good afternoon!";
+    return "Good evening!";
   }
 
-  function applyThemeAccent(overrideColor = null) {
+  function applyThemeAccent() {
     if (!panel) return;
-    const resolved = overrideColor && validHex(overrideColor)
-      ? { color: overrideColor.toUpperCase(), folderName: resolveActiveFolderTheme().folderName, synced: false }
-      : resolveActiveFolderTheme();
-
-    panel.style.setProperty("--zac-accent", resolved.color);
-    panel.style.setProperty("--zac-accent-fg", getContrastColor(resolved.color));
+    const folder = gBrowser.selectedTab?.closest?.("zen-folder") || null;
+    const folderName = folder ? getFolderLabel(folder) : null;
+    const snap = getTabsSnapshot();
 
     if (folderPill) {
-      const snap = getTabsSnapshot();
-      const labelText = resolved.folderName
-        ? resolved.folderName
+      const labelText = folderName
+        ? folderName
         : `${snap.tabs.length} tab${snap.tabs.length === 1 ? "" : "s"}`;
       folderPill.replaceChildren(
-        make("span", { class: "zac-pill-dot" }),
-        icon(resolved.folderName ? "folder" : "layers", 11),
+        make("span", { class: `zac-pill-dot${folderName ? " zac-pill-dot-active" : ""}` }),
         make("span", { class: "zac-pill-text", text: labelText })
       );
-      folderPill.title = resolved.synced
-        ? `Synced with "${resolved.folderName}" (${resolved.color}) · Click to attach`
-        : resolved.folderName
-          ? `Active folder: ${resolved.folderName} · Click to attach`
-          : `${snap.tabs.length} open tabs · Click to attach active tab`;
+      folderPill.title = folderName
+        ? `Active folder: ${folderName} · Click to attach`
+        : `${snap.tabs.length} open tabs · Click to attach active tab`;
     }
   }
 
@@ -1556,7 +1530,22 @@
     shell?.classList.toggle("zac-mode-home", nextMode === "home");
     shell?.classList.toggle("zac-mode-chat", nextMode === "chat");
     shell?.classList.toggle("zac-mode-settings", nextMode === "settings");
+
+    if (headerTitle && headerSub) {
+      if (nextMode === "settings") {
+        headerTitle.textContent = "Settings";
+        headerSub.textContent = "Provider, local API key, and browser shortcuts";
+      } else if (nextMode === "chat") {
+        headerTitle.textContent = "Zen AI";
+        headerSub.textContent = `${getConfig().model || "Assistant"} · active thread`;
+      } else {
+        headerTitle.textContent = "New Chat";
+        headerSub.textContent = "How can I help you today?";
+      }
+    }
+
     if (nextMode === "home") {
+      if (homeGreeting) homeGreeting.textContent = getTimeGreeting();
       refreshHomeContext();
       renderRecents();
     }
@@ -2610,15 +2599,11 @@
     if (keyToggleBtn) keyToggleBtn.replaceChildren(icon("eye", 13));
     shortcutInput.value = cfg.shortcut;
     thresholdInput.value = String(cfg.confirmThreshold);
-    selectedAccent = cfg.accent;
-    if (syncFolderCheckbox) syncFolderCheckbox.checked = cfg.syncFolderColor;
+    if (wideDefaultCheckbox) wideDefaultCheckbox.checked = getBoolPref("wideDefault", false);
     if (testConnStatus) {
       testConnStatus.textContent = "";
       testConnStatus.dataset.state = "";
     }
-    panel?.querySelectorAll(".zac-swatch").forEach((sw) => {
-      sw.classList.toggle("selected", sw.dataset.color.toUpperCase() === selectedAccent.toUpperCase());
-    });
     updateModelSelectorUI();
     applyThemeAccent();
   }
@@ -2675,8 +2660,10 @@
     setStrPref(`apiKey.${prov}`, apiKeyInput.value.trim());
     setStrPref("shortcut", shortcutInput.value.trim() || "Alt+Shift+K");
     setIntPref("confirmThreshold", Math.max(1, Number(thresholdInput.value) || 3));
-    setStrPref("accent", selectedAccent);
-    if (syncFolderCheckbox) setBoolPref("syncFolderColor", syncFolderCheckbox.checked);
+    if (wideDefaultCheckbox) {
+      setBoolPref("wideDefault", wideDefaultCheckbox.checked);
+      toggleExpanded(wideDefaultCheckbox.checked);
+    }
 
     const toolbarBtn = document.getElementById(BUTTON_ID);
     if (toolbarBtn) toolbarBtn.setAttribute("tooltiptext", `Zen AI Commander (${getConfig().shortcut})`);
@@ -2699,14 +2686,11 @@
 
     shell = make("div", { class: "zac-shell zac-mode-home" });
 
-    // Top luminous accent hairline
-    const accentEdge = make("div", { class: "zac-accent-edge" });
-
-    // Sleek Header Bar
+    // Clean Obsidian Header (matches New Chat card: Title + muted subtitle + circular action buttons)
     const header = make("div", { class: "zac-header" });
     const brand = make("div", { class: "zac-brand" });
-    const brandMark = make("span", { class: "zac-brand-mark" });
-    brandMark.append(icon("sparkle", 13));
+    const titleRow = make("div", { class: "zac-title-row" });
+    headerTitle = make("span", { class: "zac-brand-title", text: "New Chat" });
 
     folderPill = make("button", { class: "zac-live-pill", type: "button" });
     folderPill.addEventListener("click", () => {
@@ -2715,12 +2699,14 @@
       promptInput?.focus();
     });
 
-    brand.append(brandMark, make("span", { class: "zac-brand-title", text: "Zen AI" }), folderPill);
+    titleRow.append(headerTitle, folderPill);
+    headerSub = make("div", { class: "zac-brand-sub", text: "How can I help you today?" });
+    brand.append(titleRow, headerSub);
 
     const headerActions = make("div", { class: "zac-header-actions" });
 
     const newChatBtn = make("button", { class: "zac-icon-btn", type: "button", title: "New chat (Ctrl+L)" });
-    newChatBtn.append(icon("plus", 14));
+    newChatBtn.append(icon("refresh", 14));
     newChatBtn.addEventListener("click", clearConversation);
 
     expandBtn = make("button", { class: "zac-icon-btn", type: "button", title: "Expand view" });
@@ -2741,35 +2727,31 @@
     headerActions.append(newChatBtn, expandBtn, gearBtn, closeBtn);
     header.append(brand, headerActions);
 
-    // ---- View 1: Compact Spotlight Home ----
+    // ---- View 1: Calm Centered Home (matches New Chat card + pill actions + minimal list) ----
     homeView = make("div", { class: "zac-home" });
+
+    const hero = make("div", { class: "zac-hero" });
+    const heroBadge = make("div", { class: "zac-hero-badge" });
+    heroBadge.append(icon("sparkle", 16));
+    homeGreeting = make("div", { class: "zac-hero-title", text: getTimeGreeting() });
+    const heroSub = make("div", {
+      class: "zac-hero-sub",
+      text: "What are we working on today? Press / for commands or @ to attach open tabs."
+    });
+    hero.append(heroBadge, homeGreeting, heroSub);
+
+    const pillRail = make("div", { class: "zac-pill-rail" });
+    for (const cmd of COMMANDS.filter((c) => c.prompt)) {
+      const pill = make("button", { class: "zac-quick-pill", type: "button", title: `${cmd.sub} (/${cmd.id})` });
+      pill.append(icon(cmd.icon, 13), make("span", { text: cmd.label }));
+      pill.addEventListener("click", () => executeSlashCommand(cmd));
+      pillRail.append(pill);
+    }
+    hero.append(pillRail);
+    homeView.append(hero);
 
     homeContextRow = make("div", { class: "zac-home-ctx" });
     homeView.append(homeContextRow);
-
-    const cmdSection = make("div", { class: "zac-home-section" });
-    const cmdHead = make("div", { class: "zac-section-label" });
-    cmdHead.append(
-      make("span", { text: "Quick Commands" }),
-      make("span", { class: "zac-kbd-hint", text: "Type / for commands · @ to attach tabs" })
-    );
-    const cmdGrid = make("div", { class: "zac-cmd-grid" });
-    for (const cmd of COMMANDS.filter((c) => c.prompt)) {
-      const card = make("button", { class: "zac-cmd-card", type: "button" });
-      const top = make("div", { class: "zac-cmd-card-top" });
-      const ic = make("span", { class: "zac-cmd-icon" });
-      ic.append(icon(cmd.icon, 13));
-      top.append(ic, make("span", { class: "zac-cmd-slash", text: `/${cmd.id}` }));
-      card.append(
-        top,
-        make("div", { class: "zac-cmd-label", text: cmd.label }),
-        make("div", { class: "zac-cmd-sub", text: cmd.sub })
-      );
-      card.addEventListener("click", () => executeSlashCommand(cmd));
-      cmdGrid.append(card);
-    }
-    cmdSection.append(cmdHead, cmdGrid);
-    homeView.append(cmdSection);
 
     recentsSection = make("div", { class: "zac-home-section zac-recents" });
     recentsSection.style.display = "none";
@@ -2865,45 +2847,30 @@
     testConnStatus = make("span", { class: "zac-conn-status" });
     connRow.append(testConnBtn, testConnStatus);
 
-    const themeRow = make("div", { class: "zac-theme-row" });
-    const themeTop = make("div", { class: "zac-theme-top" });
-    themeTop.append(make("span", { class: "zac-field-label", text: "Accent Palette" }));
-
-    const syncLabel = make("label", { class: "zac-sync-toggle" });
-    syncFolderCheckbox = make("input", { type: "checkbox" });
-    syncFolderCheckbox.addEventListener("change", () => {
-      if (syncFolderCheckbox.checked) applyThemeAccent();
-      else applyThemeAccent(selectedAccent);
-    });
-    syncLabel.append(syncFolderCheckbox, make("span", { text: "Sync with active Zen folder" }));
-    themeTop.append(syncLabel);
-
-    const swatchRow = make("div", { class: "zac-palette" });
-    for (const color of ACCENT_PRESETS) {
-      const sw = make("button", { class: "zac-swatch", type: "button", title: color });
-      sw.dataset.color = color;
-      sw.style.background = color;
-      sw.addEventListener("click", () => {
-        selectedAccent = color;
-        swatchRow.querySelectorAll(".zac-swatch").forEach((s) => s.classList.toggle("selected", s === sw));
-        applyThemeAccent(color);
-      });
-      swatchRow.append(sw);
-    }
-    themeRow.append(themeTop, swatchRow);
+    const toggleRow = make("label", { class: "zac-switch-row" });
+    const toggleCopy = make("div", { class: "zac-switch-copy" });
+    toggleCopy.append(
+      make("span", { class: "zac-switch-title", text: "Wide workspace layout" }),
+      make("span", { class: "zac-switch-sub", text: "Open commander expanded (760px) by default" })
+    );
+    const switchWrap = make("span", { class: "zac-switch" });
+    wideDefaultCheckbox = make("input", { class: "zac-switch-input", type: "checkbox" });
+    const switchTrack = make("span", { class: "zac-switch-track" });
+    switchWrap.append(wideDefaultCheckbox, switchTrack);
+    toggleRow.append(toggleCopy, switchWrap);
 
     const setFooter = make("div", { class: "zac-settings-footer" });
-    const cancelBtn = make("button", { class: "zac-btn zac-btn-outline", type: "button", text: "Cancel" });
+    const saveBtn = make("button", { class: "zac-btn zac-btn-primary zac-btn-full", type: "button", text: "Save Settings" });
+    saveBtn.addEventListener("click", saveSettings);
+    const cancelBtn = make("button", { class: "zac-btn zac-btn-outline zac-btn-full", type: "button", text: "Cancel" });
     cancelBtn.addEventListener("click", () => {
       applyThemeAccent();
       setViewMode(conversation.length ? "chat" : "home");
       promptInput?.focus();
     });
-    const saveBtn = make("button", { class: "zac-btn zac-btn-primary", type: "button", text: "Save Changes" });
-    saveBtn.addEventListener("click", saveSettings);
-    setFooter.append(cancelBtn, saveBtn);
+    setFooter.append(saveBtn, cancelBtn);
 
-    settingsView.append(setTop, grid, connRow, themeRow, setFooter);
+    settingsView.append(setTop, grid, connRow, toggleRow, setFooter);
 
     // ---- Confirmation Slot ----
     confirmSlot = make("div", { class: "zac-confirm-slot" });
@@ -3090,8 +3057,10 @@
       }
     });
 
-    shell.append(accentEdge, header, stage, composerWrap);
+    shell.append(header, stage, composerWrap);
     panel.append(shell);
+
+    if (getBoolPref("wideDefault", false)) toggleExpanded(true);
 
     panel.addEventListener("popupshown", () => {
       applyThemeAccent();
