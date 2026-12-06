@@ -1,0 +1,18 @@
+{
+  "id": "zen-ai-commander",
+  "name": "Zen AI Commander",
+  "description": "AI command palette for Zen Browser powered by DeepSeek or any OpenAI-compatible API. Open/close/organize tabs, auto-group into colored folders, and summarize pages or entire tab folders with natural language.",
+  "scripts": {
+    "zen-ai-commander.uc.js": {
+      "include": ["chrome://browser/content/browser.xhtml"]
+    }
+  },
+  "style": {
+    "chrome": "zen-ai-commander.css"
+  },
+  "readme": "README.md",
+  "author": "Local custom mod",
+  "version": "0.1.0",
+  "tags": ["Zen Browser", "AI", "DeepSeek", "Tabs", "Summarizer", "Productivity"],
+  "fork": ["zen"]
+}
