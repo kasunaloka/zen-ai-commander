@@ -867,6 +867,8 @@
 
   function applyZtgcStyle(folder, color, iconVal) {
     if (!folder) return;
+    folder.setAttribute("ztgc-skip-prompt", "true");
+
     const cleanColor = typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color.trim())
       ? color.trim().toUpperCase()
       : null;
@@ -874,24 +876,23 @@
     if (!cleanColor && !cleanIcon) return;
 
     try {
-      if (!folder.id) folder.id = `ztgc-folder-${Date.now()}`;
+      if (!folder.id) folder.id = `ztgc-folder-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       let map = {};
       try {
         map = JSON.parse(Services.prefs.getStringPref(ZTGC_PREF, "{}")) || {};
       } catch {
         map = {};
       }
-      map[folder.id] = {
-        color: cleanColor || map[folder.id]?.color || "#A8BCFF",
-        icon: cleanIcon || map[folder.id]?.icon || null
-      };
+      const nextColor = cleanColor || map[folder.id]?.color || "#A8BCFF";
+      const nextIcon = cleanIcon || map[folder.id]?.icon || null;
+      map[folder.id] = { color: nextColor, icon: nextIcon };
       Services.prefs.setStringPref(ZTGC_PREF, JSON.stringify(map));
 
-      if (cleanColor) {
-        folder.style.setProperty("--zen-primary-color", cleanColor);
-        folder.style.setProperty("--ztgc-folder-color", cleanColor);
-        folder.setAttribute("ztgc-colored", "true");
-      }
+      // Instant fallback styling in case Tab Group Colors isn't installed or hasn't painted yet.
+      folder.style.setProperty("--zen-primary-color", nextColor);
+      folder.style.setProperty("--ztgc-folder-color", nextColor);
+      folder.style.setProperty("--ztgc-folder-fg", getContrastColor(nextColor));
+      folder.setAttribute("ztgc-colored", "true");
     } catch {}
   }
 
@@ -922,7 +923,10 @@
     }
 
     if (folder) {
-      setTimeout(() => applyZtgcStyle(folder, color, iconVal), 80);
+      // Apply synchronously so MutationObserver sees ztgc-skip-prompt + saved pref right away,
+      // and re-sync after 120ms in case Zen finalizes folder.id asynchronously.
+      applyZtgcStyle(folder, color, iconVal);
+      setTimeout(() => applyZtgcStyle(folder, color, iconVal), 120);
     }
     return folder;
   }
