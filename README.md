@@ -4,7 +4,7 @@ A monochrome obsidian, keyboard-first agentic AI command bar for **Zen Browser**
 
 ## UI/UX & Mechanics (v0.2.0)
 
-- **Customizable Accent Color, Font Size, Icon Size & UI Size** — Pick from 9 curated swatches (including Monochrome White) or any custom hex color, adjust font size (`11px`–`17px`) and icon size (`12px`–`20px`) with live preview sliders, and switch panel width (`Compact 520px`, `Default 600px`, `Wide 720px`, `XL 860px`) directly inside Settings.
+- **Customizable Accent & Background Colors, Position Lock & Sizing** — Pick from 9 curated accent colors and 9 surface backgrounds (from Pitch Black & Obsidian to Midnight, Forest, Plum, and Paper Light) or any custom hex color with automatic surface/text contrast, toggle **Panel Position** between **Fixed (Top Center)** and **Movable (Inside Zen Window)**, adjust font size (`11px`–`17px`) and icon size (`12px`–`20px`) with live sliders, and switch panel width (`Compact 520px`, `Default 600px`, `Wide 720px`, `XL 860px`) directly inside Settings.
 - **Calm Centered Home → Thread → Settings** — Opens with a centered time-of-day greeting, monochrome pill quick actions, active-tab context bar (with 1-click attach pills), and recent prompts; transitions smoothly into a clean conversation thread with an **Expand / Compact (`600px` ↔ `760px`)** toggle.
 - **`/` Slash Command Palette** — Type `/` (or click `/`) for instant keyboard-navigable commands (`/summarize`, `/folder`, `/group`, `/dupes`, `/sinhala`, `/tabs`, `/model`, `/new`, `/settings`).
 - **`@` Tab & Folder Context Attachments** — Type `@` (or click `@` / the header status pill) to fuzzy-search and attach open tabs or entire Zen folders as removable pill chips inside the composer.
@@ -42,6 +42,8 @@ A monochrome obsidian, keyboard-first agentic AI command bar for **Zen Browser**
 | `extensions.zenaicommander.shortcut` | `Alt+Shift+K` | Global toggle shortcut |
 | `extensions.zenaicommander.confirmThreshold` | `3` | Confirm before closing ≥ N tabs |
 | `extensions.zenaicommander.accent` | `#8B7CFF` | Accent color hex (or `#F2F2F2` monochrome) |
+| `extensions.zenaicommander.bgColor` | `#131315` | Panel background color hex (auto-derives surfaces & text contrast) |
+| `extensions.zenaicommander.panelMove` | `movable` | Panel positioning mode (`fixed` top-center or `movable` inside Zen window) |
 | `extensions.zenaicommander.fontSize` | `13` | Base UI font size in px (`11`–`17`) |
 | `extensions.zenaicommander.iconSize` | `14` | Base icon size in px (`12`–`20`) |
 | `extensions.zenaicommander.uiSize` | `default` | Panel size (`compact`, `default`, `wide`, `xl`) |

@@ -28,6 +28,18 @@
     { hex: "#FB923C", name: "Tangerine" }
   ];
 
+  const BG_PRESETS = [
+    { hex: "#131315", name: "Obsidian" },
+    { hex: "#09090B", name: "Pitch Black" },
+    { hex: "#161922", name: "Slate" },
+    { hex: "#0F1420", name: "Midnight" },
+    { hex: "#1A1918", name: "Charcoal" },
+    { hex: "#101714", name: "Forest" },
+    { hex: "#191217", name: "Plum" },
+    { hex: "#1C2128", name: "Graphite" },
+    { hex: "#F6F6F8", name: "Paper Light" }
+  ];
+
   const UI_SIZES = {
     compact: { label: "Compact", width: 520, maxHeight: "72vh" },
     default: { label: "Default", width: 600, maxHeight: "78vh" },
@@ -392,6 +404,14 @@
     plug: [
       ["path", { d: "M12 22v-5M9 8V2M15 8V2" }],
       ["path", { d: "M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8z" }]
+    ],
+    lock: [
+      ["rect", { x: "5", y: "11", width: "14", height: "10", rx: "2" }],
+      ["path", { d: "M8 11V7a4 4 0 0 1 8 0v4" }]
+    ],
+    move: [
+      ["path", { d: "M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3" }],
+      ["path", { d: "M2 12h20M12 2v20" }]
     ]
   };
 
@@ -437,13 +457,21 @@
     return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value.trim());
   }
 
-  function getContrastColor(hex) {
-    if (!validHex(hex)) return "#171717";
+  function getLuminanceYiq(hex) {
+    if (!validHex(hex)) return 0;
     const r = parseInt(hex.slice(1, 3), 16);
     const g = parseInt(hex.slice(3, 5), 16);
     const b = parseInt(hex.slice(5, 7), 16);
-    const yiq = (r * 299 + g * 587 + b * 114) / 1000;
-    return yiq >= 150 ? "#171717" : "#F8F9FA";
+    return (r * 299 + g * 587 + b * 114) / 1000;
+  }
+
+  function getContrastColor(hex) {
+    if (!validHex(hex)) return "#171717";
+    return getLuminanceYiq(hex) >= 150 ? "#171717" : "#F8F9FA";
+  }
+
+  function isLightColor(hex) {
+    return validHex(hex) && getLuminanceYiq(hex) >= 155;
   }
 
   function getConfig() {
@@ -457,11 +485,15 @@
     const confirmThreshold = Math.max(1, getIntPref("confirmThreshold", 3));
     const rawAccent = getStrPref("accent", ACCENT_PRESETS[1].hex);
     const accent = validHex(rawAccent) ? rawAccent.trim().toUpperCase() : ACCENT_PRESETS[1].hex;
+    const rawBg = getStrPref("bgColor", BG_PRESETS[0].hex);
+    const bgColor = validHex(rawBg) ? rawBg.trim().toUpperCase() : BG_PRESETS[0].hex;
     const fontSize = Math.max(11, Math.min(17, getIntPref("fontSize", 13)));
     const iconSize = Math.max(12, Math.min(20, getIntPref("iconSize", 14)));
     const rawUiSize = getStrPref("uiSize", "default");
     const uiSize = UI_SIZES[rawUiSize] ? rawUiSize : "default";
-    return { providerKey, preset, baseUrl, model, apiKey, shortcut, confirmThreshold, accent, fontSize, iconSize, uiSize };
+    const rawMove = getStrPref("panelMove", "movable");
+    const panelMove = rawMove === "fixed" ? "fixed" : "movable";
+    return { providerKey, preset, baseUrl, model, apiKey, shortcut, confirmThreshold, accent, bgColor, fontSize, iconSize, uiSize, panelMove };
   }
 
   function hasKey(providerKey) {
@@ -1412,6 +1444,7 @@
   let headerSub;
   let folderPill;
   let expandBtn;
+  let gearBtn;
   let homeView;
   let homeGreeting;
   let homeContextRow;
@@ -1449,8 +1482,13 @@
   let iconSizeInput;
   let iconSizeVal;
   let customColorInput;
+  let accentHexVal;
+  let customBgInput;
+  let bgHexVal;
   let selectedAccent = ACCENT_PRESETS[1].hex;
+  let selectedBg = BG_PRESETS[0].hex;
   let selectedUiSize = "default";
+  let selectedPanelMove = "movable";
 
   // Runtime State
   let conversation = [];
@@ -1491,21 +1529,56 @@
     return "Good evening!";
   }
 
+  function getEffectiveMoveMode() {
+    if (viewMode === "settings") return selectedPanelMove;
+    return getConfig().panelMove;
+  }
+
   function applyThemeAccent(overrides = null) {
     if (!panel) return;
     const cfg = getConfig();
     const color = overrides?.accent && validHex(overrides.accent) ? overrides.accent.toUpperCase() : cfg.accent;
+    const bg = overrides?.bgColor && validHex(overrides.bgColor) ? overrides.bgColor.toUpperCase() : cfg.bgColor;
     const fontSize = overrides?.fontSize ?? cfg.fontSize;
     const iconSize = overrides?.iconSize ?? cfg.iconSize;
     const uiSizeKey = (overrides?.uiSize && UI_SIZES[overrides.uiSize]) ? overrides.uiSize : cfg.uiSize;
     const sizeSpec = UI_SIZES[uiSizeKey] || UI_SIZES.default;
+    const moveMode = overrides?.panelMove === "fixed" || overrides?.panelMove === "movable" ? overrides.panelMove : cfg.panelMove;
+    const lightBg = isLightColor(bg);
 
     panel.style.setProperty("--zac-accent", color);
     panel.style.setProperty("--zac-accent-fg", getContrastColor(color));
+    panel.style.setProperty("--zac-card", bg);
+    if (lightBg) {
+      panel.style.setProperty("--zac-card-elev", `color-mix(in srgb, ${bg} 93%, #000000)`);
+      panel.style.setProperty("--zac-card-hover", `color-mix(in srgb, ${bg} 87%, #000000)`);
+      panel.style.setProperty("--zac-input-bg", `color-mix(in srgb, ${bg} 91%, #000000)`);
+      panel.style.setProperty("--zac-deep", `color-mix(in srgb, ${bg} 86%, #000000)`);
+      panel.style.setProperty("--zac-text", "#121215");
+      panel.style.setProperty("--zac-text-soft", "#404048");
+      panel.style.setProperty("--zac-muted", "#6e6e7a");
+      panel.style.setProperty("--zac-border", "rgba(0, 0, 0, 0.09)");
+      panel.style.setProperty("--zac-border-strong", "rgba(0, 0, 0, 0.16)");
+      panel.style.setProperty("--zac-rim", "rgba(255, 255, 255, 0.7)");
+    } else {
+      panel.style.setProperty("--zac-card-elev", `color-mix(in srgb, ${bg} 88%, #ffffff)`);
+      panel.style.setProperty("--zac-card-hover", `color-mix(in srgb, ${bg} 80%, #ffffff)`);
+      panel.style.setProperty("--zac-input-bg", `color-mix(in srgb, ${bg} 85%, #ffffff)`);
+      panel.style.setProperty("--zac-deep", `color-mix(in srgb, ${bg} 72%, #000000)`);
+      panel.style.setProperty("--zac-text", "#f3f3f5");
+      panel.style.setProperty("--zac-text-soft", "#c8c8d0");
+      panel.style.setProperty("--zac-muted", "#8a8a96");
+      panel.style.setProperty("--zac-border", "rgba(255, 255, 255, 0.08)");
+      panel.style.setProperty("--zac-border-strong", "rgba(255, 255, 255, 0.15)");
+      panel.style.setProperty("--zac-rim", "rgba(255, 255, 255, 0.06)");
+    }
     panel.style.setProperty("--zac-font-size", `${fontSize}px`);
     panel.style.setProperty("--zac-icon-scale", String((iconSize / 14).toFixed(3)));
     panel.style.setProperty("--zac-panel-w", `${sizeSpec.width}px`);
     panel.style.setProperty("--zac-panel-h", sizeSpec.maxHeight);
+
+    shell?.classList.toggle("zac-pos-fixed", moveMode === "fixed");
+    shell?.classList.toggle("zac-theme-light", lightBg);
 
     const folder = gBrowser.selectedTab?.closest?.("zen-folder") || null;
     const folderName = folder ? getFolderLabel(folder) : null;
@@ -1568,6 +1641,7 @@
     shell?.classList.toggle("zac-mode-home", nextMode === "home");
     shell?.classList.toggle("zac-mode-chat", nextMode === "chat");
     shell?.classList.toggle("zac-mode-settings", nextMode === "settings");
+    gearBtn?.classList.toggle("zac-icon-btn-active", nextMode === "settings");
 
     if (headerTitle && headerSub) {
       if (nextMode === "settings") {
@@ -2687,18 +2761,29 @@
     thresholdInput.value = String(cfg.confirmThreshold);
 
     selectedAccent = cfg.accent;
+    selectedBg = cfg.bgColor;
     selectedUiSize = cfg.uiSize;
+    selectedPanelMove = cfg.panelMove;
     if (customColorInput) customColorInput.value = cfg.accent;
+    if (accentHexVal) accentHexVal.textContent = cfg.accent;
+    if (customBgInput) customBgInput.value = cfg.bgColor;
+    if (bgHexVal) bgHexVal.textContent = cfg.bgColor;
     if (fontSizeInput) fontSizeInput.value = String(cfg.fontSize);
     if (fontSizeVal) fontSizeVal.textContent = `${cfg.fontSize}px`;
     if (iconSizeInput) iconSizeInput.value = String(cfg.iconSize);
     if (iconSizeVal) iconSizeVal.textContent = `${cfg.iconSize}px`;
 
-    panel?.querySelectorAll(".zac-swatch").forEach((sw) => {
+    panel?.querySelectorAll(".zac-swatch[data-color]").forEach((sw) => {
       sw.classList.toggle("selected", (sw.dataset.color || "").toUpperCase() === selectedAccent.toUpperCase());
     });
-    panel?.querySelectorAll(".zac-seg-btn").forEach((btn) => {
+    panel?.querySelectorAll(".zac-swatch[data-bg]").forEach((sw) => {
+      sw.classList.toggle("selected", (sw.dataset.bg || "").toUpperCase() === selectedBg.toUpperCase());
+    });
+    panel?.querySelectorAll(".zac-seg-btn[data-size]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.size === selectedUiSize);
+    });
+    panel?.querySelectorAll(".zac-seg-btn[data-move]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.move === selectedPanelMove);
     });
 
     if (testConnStatus) {
@@ -2762,15 +2847,18 @@
     setStrPref("shortcut", shortcutInput.value.trim() || "Alt+Shift+K");
     setIntPref("confirmThreshold", Math.max(1, Number(thresholdInput.value) || 3));
     setStrPref("accent", selectedAccent);
+    setStrPref("bgColor", selectedBg);
     setIntPref("fontSize", Math.max(11, Math.min(17, Number(fontSizeInput?.value) || 13)));
     setIntPref("iconSize", Math.max(12, Math.min(20, Number(iconSizeInput?.value) || 14)));
     setStrPref("uiSize", selectedUiSize || "default");
+    setStrPref("panelMove", selectedPanelMove === "fixed" ? "fixed" : "movable");
 
     const toolbarBtn = document.getElementById(BUTTON_ID);
     if (toolbarBtn) toolbarBtn.setAttribute("tooltiptext", `Zen AI Commander (${getConfig().shortcut})`);
 
     updateModelSelectorUI();
     applyThemeAccent();
+    if (selectedPanelMove === "fixed") recenterPanel(selectedUiSize);
     setViewMode(conversation.length ? "chat" : "home");
     showToast("Settings saved");
     promptInput?.focus();
@@ -2814,11 +2902,16 @@
     expandBtn.append(icon("expand", 13));
     expandBtn.addEventListener("click", () => toggleExpanded());
 
-    const gearBtn = make("button", { class: "zac-icon-btn", type: "button", title: "Settings" });
+    gearBtn = make("button", { class: "zac-icon-btn", type: "button", title: "Settings" });
     gearBtn.append(icon("gear", 14));
     gearBtn.addEventListener("click", () => {
-      if (viewMode === "settings") setViewMode(conversation.length ? "chat" : "home");
-      else setViewMode("settings");
+      if (viewMode === "settings") {
+        applyThemeAccent();
+        if (getConfig().panelMove === "fixed") recenterPanel();
+        setViewMode(conversation.length ? "chat" : "home");
+      } else {
+        setViewMode("settings");
+      }
     });
 
     const closeBtn = make("button", { class: "zac-icon-btn", type: "button", title: "Close (Esc)" });
@@ -2829,9 +2922,10 @@
     const dragPill = make("div", { class: "zac-drag-pill", title: "Drag to move inside Zen · Double-click to center" });
     header.append(dragPill, brand, headerActions);
 
-    // Drag header to move strictly inside Zen Browser window; double-click to re-center
+    // Drag header to move strictly inside Zen Browser window (disabled when Position is Fixed)
     header.addEventListener("mousedown", (e) => {
       if (e.button !== 0 || e.target.closest?.("button")) return;
+      if (getEffectiveMoveMode() === "fixed") return;
       e.preventDefault();
       const startMouseX = e.screenX;
       const startMouseY = e.screenY;
@@ -2859,6 +2953,7 @@
 
     header.addEventListener("dblclick", (e) => {
       if (e.target.closest?.("button")) return;
+      if (getEffectiveMoveMode() === "fixed") return;
       recenterPanel(viewMode === "settings" ? selectedUiSize : null);
       showToast("Centered");
     });
@@ -2920,6 +3015,7 @@
     backBtn.append(icon("back", 13), make("span", { text: "Back" }));
     backBtn.addEventListener("click", () => {
       applyThemeAccent();
+      if (getConfig().panelMove === "fixed") recenterPanel();
       setViewMode(conversation.length ? "chat" : "home");
       promptInput?.focus();
     });
@@ -2983,22 +3079,31 @@
     testConnStatus = make("span", { class: "zac-conn-status" });
     connRow.append(testConnBtn, testConnStatus);
 
-    // ---- Appearance & Sizing Customization Card ----
+    // ---- Appearance & Layout Customization Card ----
     const appearCard = make("div", { class: "zac-appear-card" });
 
-    // Accent Color Selector (Preset Swatches + Custom Color Picker)
-    const colorBlock = make("div", { class: "zac-appear-block" });
-    colorBlock.append(make("span", { class: "zac-field-label", text: "Accent Color" }));
-    const swatchRow = make("div", { class: "zac-palette" });
+    const appearHead = make("div", { class: "zac-appear-head" });
+    appearHead.append(make("span", { class: "zac-appear-title", text: "Appearance & Layout" }));
+    const resetAppearBtn = make("button", { class: "zac-mini-pill", type: "button", title: "Reset appearance to defaults" });
+    resetAppearBtn.append(icon("refresh", 11), make("span", { text: "Reset" }));
 
     const previewAppearance = () => {
       applyThemeAccent({
         accent: selectedAccent,
+        bgColor: selectedBg,
         fontSize: Number(fontSizeInput?.value) || 13,
         iconSize: Number(iconSizeInput?.value) || 14,
-        uiSize: selectedUiSize
+        uiSize: selectedUiSize,
+        panelMove: selectedPanelMove
       });
     };
+
+    // Accent Color Selector (Preset Swatches + Custom Color Picker)
+    const colorBlock = make("div", { class: "zac-appear-block" });
+    const accentTop = make("div", { class: "zac-slider-top" });
+    accentHexVal = make("span", { class: "zac-hex-tag", text: selectedAccent });
+    accentTop.append(make("span", { class: "zac-field-label", text: "Accent Color" }), accentHexVal);
+    const swatchRow = make("div", { class: "zac-palette" });
 
     for (const preset of ACCENT_PRESETS) {
       const sw = make("button", { class: "zac-swatch", type: "button", title: `${preset.name} (${preset.hex})` });
@@ -3007,22 +3112,79 @@
       sw.addEventListener("click", () => {
         selectedAccent = preset.hex;
         if (customColorInput) customColorInput.value = preset.hex;
+        if (accentHexVal) accentHexVal.textContent = preset.hex;
         swatchRow.querySelectorAll(".zac-swatch").forEach((s) => s.classList.toggle("selected", s === sw));
         previewAppearance();
       });
       swatchRow.append(sw);
     }
 
-    const customWrap = make("label", { class: "zac-color-custom", title: "Pick custom color" });
+    const customWrap = make("label", { class: "zac-color-custom", title: "Pick custom accent color" });
     customColorInput = make("input", { class: "zac-color-native", type: "color", value: selectedAccent });
     customColorInput.addEventListener("input", () => {
       selectedAccent = customColorInput.value.toUpperCase();
+      if (accentHexVal) accentHexVal.textContent = selectedAccent;
       swatchRow.querySelectorAll(".zac-swatch").forEach((s) => s.classList.remove("selected"));
       previewAppearance();
     });
     customWrap.append(icon("plus", 12), customColorInput);
     swatchRow.append(customWrap);
-    colorBlock.append(swatchRow);
+    colorBlock.append(accentTop, swatchRow);
+
+    // Background Color Selector (Curated Surfaces + Custom Color Picker)
+    const bgBlock = make("div", { class: "zac-appear-block" });
+    const bgTop = make("div", { class: "zac-slider-top" });
+    bgHexVal = make("span", { class: "zac-hex-tag", text: selectedBg });
+    bgTop.append(make("span", { class: "zac-field-label", text: "Background Color" }), bgHexVal);
+    const bgSwatchRow = make("div", { class: "zac-palette" });
+
+    for (const preset of BG_PRESETS) {
+      const sw = make("button", { class: "zac-swatch zac-swatch-bg", type: "button", title: `${preset.name} (${preset.hex})` });
+      sw.dataset.bg = preset.hex;
+      sw.style.backgroundColor = preset.hex;
+      sw.addEventListener("click", () => {
+        selectedBg = preset.hex;
+        if (customBgInput) customBgInput.value = preset.hex;
+        if (bgHexVal) bgHexVal.textContent = preset.hex;
+        bgSwatchRow.querySelectorAll(".zac-swatch").forEach((s) => s.classList.toggle("selected", s === sw));
+        previewAppearance();
+      });
+      bgSwatchRow.append(sw);
+    }
+
+    const customBgWrap = make("label", { class: "zac-color-custom", title: "Pick custom background color" });
+    customBgInput = make("input", { class: "zac-color-native", type: "color", value: selectedBg });
+    customBgInput.addEventListener("input", () => {
+      selectedBg = customBgInput.value.toUpperCase();
+      if (bgHexVal) bgHexVal.textContent = selectedBg;
+      bgSwatchRow.querySelectorAll(".zac-swatch").forEach((s) => s.classList.remove("selected"));
+      previewAppearance();
+    });
+    customBgWrap.append(icon("plus", 12), customBgInput);
+    bgSwatchRow.append(customBgWrap);
+    bgBlock.append(bgTop, bgSwatchRow);
+
+    // Panel Position (Fixed Top-Center vs Movable inside Zen Window)
+    const posBlock = make("div", { class: "zac-appear-block" });
+    posBlock.append(make("span", { class: "zac-field-label", text: "Panel Position" }));
+    const moveSegBar = make("div", { class: "zac-seg-bar zac-seg-bar-2" });
+    const moveOptions = [
+      { key: "fixed", iconName: "lock", label: "Fixed · Top Center", tip: "Lock panel at top-center of Zen Browser" },
+      { key: "movable", iconName: "move", label: "Movable · In Window", tip: "Drag header to move anywhere inside Zen Browser" }
+    ];
+    for (const opt of moveOptions) {
+      const btn = make("button", { class: "zac-seg-btn zac-seg-btn-icon", type: "button", title: opt.tip });
+      btn.dataset.move = opt.key;
+      btn.append(icon(opt.iconName, 12), make("span", { text: opt.label }));
+      btn.addEventListener("click", () => {
+        selectedPanelMove = opt.key;
+        moveSegBar.querySelectorAll(".zac-seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+        previewAppearance();
+        if (opt.key === "fixed") recenterPanel(selectedUiSize);
+      });
+      moveSegBar.append(btn);
+    }
+    posBlock.append(moveSegBar);
 
     // UI Size Segmented Pills
     const uiSizeBlock = make("div", { class: "zac-appear-block" });
@@ -3042,7 +3204,7 @@
     }
     uiSizeBlock.append(segBar);
 
-    // Font Size & Icon Size Live Sliders (matches Payout Threshold slider aesthetic)
+    // Font Size & Icon Size Live Sliders
     const slidersGrid = make("div", { class: "zac-sliders-grid" });
 
     const fontBlock = make("div", { class: "zac-slider-block" });
@@ -3068,7 +3230,31 @@
     iconBlock.append(iconTop, iconSizeInput);
 
     slidersGrid.append(fontBlock, iconBlock);
-    appearCard.append(colorBlock, uiSizeBlock, slidersGrid);
+
+    resetAppearBtn.addEventListener("click", () => {
+      selectedAccent = ACCENT_PRESETS[1].hex;
+      selectedBg = BG_PRESETS[0].hex;
+      selectedUiSize = "default";
+      selectedPanelMove = "movable";
+      if (customColorInput) customColorInput.value = selectedAccent;
+      if (accentHexVal) accentHexVal.textContent = selectedAccent;
+      if (customBgInput) customBgInput.value = selectedBg;
+      if (bgHexVal) bgHexVal.textContent = selectedBg;
+      if (fontSizeInput) fontSizeInput.value = "13";
+      if (fontSizeVal) fontSizeVal.textContent = "13px";
+      if (iconSizeInput) iconSizeInput.value = "14";
+      if (iconSizeVal) iconSizeVal.textContent = "14px";
+      swatchRow.querySelectorAll(".zac-swatch").forEach((s) => s.classList.toggle("selected", (s.dataset.color || "").toUpperCase() === selectedAccent));
+      bgSwatchRow.querySelectorAll(".zac-swatch").forEach((s) => s.classList.toggle("selected", (s.dataset.bg || "").toUpperCase() === selectedBg));
+      segBar.querySelectorAll(".zac-seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.size === selectedUiSize));
+      moveSegBar.querySelectorAll(".zac-seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.move === selectedPanelMove));
+      previewAppearance();
+      recenterPanel(selectedUiSize);
+      showToast("Appearance reset (click Save to keep)");
+    });
+
+    appearHead.append(resetAppearBtn);
+    appearCard.append(appearHead, colorBlock, bgBlock, posBlock, uiSizeBlock, slidersGrid);
 
     const setFooter = make("div", { class: "zac-settings-footer" });
     const saveBtn = make("button", { class: "zac-btn zac-btn-primary zac-btn-full", type: "button", text: "Save Settings" });
@@ -3303,6 +3489,7 @@
     }
     if (viewMode === "settings") {
       applyThemeAccent();
+      if (getConfig().panelMove === "fixed") recenterPanel();
       setViewMode(conversation.length ? "chat" : "home");
       promptInput?.focus();
       return;
@@ -3328,9 +3515,14 @@
       return;
     }
 
-    const pos = panelPos.offsetX !== null && panelPos.offsetY !== null
+    const isFixed = getConfig().panelMove === "fixed";
+    const pos = !isFixed && panelPos.offsetX !== null && panelPos.offsetY !== null
       ? clampToBrowserWindow(window.screenX + panelPos.offsetX, window.screenY + panelPos.offsetY)
       : getCenteredPanelCoords();
+    if (isFixed) {
+      panelPos.offsetX = null;
+      panelPos.offsetY = null;
+    }
     panelPos.x = pos.x;
     panelPos.y = pos.y;
     panel.openPopupAtScreen(pos.x, pos.y, false);
@@ -3390,7 +3582,15 @@
     }, true);
 
     window.addEventListener("resize", () => {
-      if (panel?.state === "open") recenterPanel(viewMode === "settings" ? selectedUiSize : null);
+      if (panel?.state !== "open") return;
+      const sizeKey = viewMode === "settings" ? selectedUiSize : null;
+      if (getEffectiveMoveMode() === "fixed" || panelPos.offsetX === null || panelPos.offsetY === null) {
+        recenterPanel(sizeKey);
+      } else {
+        const pos = movePanelClamped(window.screenX + panelPos.offsetX, window.screenY + panelPos.offsetY, sizeKey);
+        panelPos.offsetX = pos.x - window.screenX;
+        panelPos.offsetY = pos.y - window.screenY;
+      }
     });
 
     gBrowser.tabContainer?.addEventListener("TabSelect", () => {

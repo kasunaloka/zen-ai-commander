@@ -11,6 +11,7 @@
   --zac-muted: light-dark(#76767e, #85858f);
   --zac-border: light-dark(rgba(0, 0, 0, 0.08), rgba(255, 255, 255, 0.08));
   --zac-border-strong: light-dark(rgba(0, 0, 0, 0.16), rgba(255, 255, 255, 0.15));
+  --zac-rim: light-dark(rgba(255, 255, 255, 0.7), rgba(255, 255, 255, 0.06));
   --zac-accent: #8b7cff;
   --zac-accent-fg: #f8f9fa;
   --zac-font-size: 13px;
@@ -108,19 +109,36 @@
   background: var(--zac-card);
   border: 1px solid var(--zac-border-strong);
   box-shadow:
-    0 26px 68px rgba(0, 0, 0, 0.62),
-    0 4px 16px rgba(0, 0, 0, 0.34);
+    inset 0 1px 0 var(--zac-rim),
+    0 28px 72px rgba(0, 0, 0, 0.62),
+    0 6px 18px rgba(0, 0, 0, 0.34);
   color: var(--zac-text);
   font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
   font-size: var(--zac-font-size, 13px);
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
   animation: zac-pop-in 0.14s cubic-bezier(0.2, 0.8, 0.2, 1);
-  transition: width 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition: width 0.2s cubic-bezier(0.2, 0.8, 0.2, 1), background-color 0.18s ease, color 0.18s ease;
+}
+
+.zac-shell.zac-theme-light {
+  box-shadow:
+    inset 0 1px 0 var(--zac-rim),
+    0 24px 60px rgba(0, 0, 0, 0.22),
+    0 4px 16px rgba(0, 0, 0, 0.12);
 }
 
 .zac-shell.zac-dragging {
   transition: none;
+}
+
+.zac-shell.zac-pos-fixed .zac-header {
+  cursor: default;
+  padding-top: 13px;
+}
+
+.zac-shell.zac-pos-fixed .zac-drag-pill {
+  display: none;
 }
 
 .zac-shell.zac-expanded {
@@ -260,13 +278,23 @@
   background: var(--zac-card-elev);
   color: var(--zac-text-soft);
   cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
 }
 
 #zac-panel button.zac-icon-btn:hover {
   background: var(--zac-card-hover);
   border-color: var(--zac-border-strong);
   color: var(--zac-text);
+}
+
+#zac-panel button.zac-icon-btn:active {
+  transform: scale(0.93);
+}
+
+#zac-panel button.zac-icon-btn.zac-icon-btn-active {
+  background: color-mix(in srgb, var(--zac-accent) 18%, var(--zac-card-elev));
+  border-color: color-mix(in srgb, var(--zac-accent) 48%, var(--zac-border-strong));
+  color: var(--zac-accent);
 }
 
 /* ---------------- Stage Viewport ---------------- */
@@ -289,6 +317,8 @@
   min-height: 270px;
   padding: 20px 20px 14px;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--zac-border-strong) transparent;
 }
 
 .zac-hero {
@@ -507,10 +537,10 @@
 .zac-scroller {
   flex: 1 1 auto;
   overflow-y: auto;
-  padding: 14px 18px 22px;
+  padding: 16px 18px 24px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 18px;
   min-height: 250px;
   max-height: 54vh;
   scrollbar-width: thin;
@@ -1363,11 +1393,12 @@
   border-radius: 18px;
   border: 1px solid var(--zac-border);
   background: var(--zac-card-elev);
-  transition: border-color 0.15s ease;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
 }
 
 .zac-composer:focus-within {
-  border-color: color-mix(in srgb, var(--zac-accent) 45%, var(--zac-border-strong));
+  border-color: color-mix(in srgb, var(--zac-accent) 48%, var(--zac-border-strong));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--zac-accent) 16%, transparent);
 }
 
 .zac-chips-bar {
@@ -1573,6 +1604,8 @@
   padding: 16px 20px 20px;
   overflow-y: auto;
   max-height: 70vh;
+  scrollbar-width: thin;
+  scrollbar-color: var(--zac-border-strong) transparent;
 }
 
 .zac-settings-head {
@@ -1675,15 +1708,31 @@
 .zac-conn-status[data-state="ok"] { color: var(--zac-ok); }
 .zac-conn-status[data-state="err"] { color: var(--zac-err); }
 
-/* Appearance & Sizing Card */
+/* Appearance & Layout Card */
 .zac-appear-card {
   display: flex;
   flex-direction: column;
-  gap: 13px;
-  padding: 13px 14px;
+  gap: 14px;
+  padding: 14px 15px;
   border-radius: 16px;
   border: 1px solid var(--zac-border);
   background: var(--zac-card-elev);
+}
+
+.zac-appear-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--zac-border);
+}
+
+.zac-appear-title {
+  font-size: 0.94em;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--zac-text);
 }
 
 .zac-appear-block {
@@ -1692,7 +1741,18 @@
   gap: 7px;
 }
 
-/* Accent Color Swatch Row + Custom Picker */
+.zac-hex-tag {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.8em;
+  color: var(--zac-muted);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--zac-card);
+  border: 1px solid var(--zac-border);
+}
+
+/* Color Swatch Row + Custom Picker */
 .zac-palette {
   display: flex;
   align-items: center;
@@ -1707,12 +1767,16 @@
   border: 2px solid transparent;
   border-radius: 999px;
   cursor: pointer;
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25);
-  transition: transform 0.14s ease, box-shadow 0.14s ease;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.28);
+  transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease;
+}
+
+#zac-panel button.zac-swatch.zac-swatch-bg {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18), 0 0 0 1px var(--zac-border-strong);
 }
 
 #zac-panel button.zac-swatch:hover {
-  transform: scale(1.15);
+  transform: scale(1.14);
 }
 
 #zac-panel button.zac-swatch.selected {
@@ -1733,12 +1797,13 @@
   color: var(--zac-text-soft);
   cursor: pointer;
   overflow: hidden;
-  transition: border-color 0.14s ease, color 0.14s ease;
+  transition: border-color 0.14s ease, color 0.14s ease, transform 0.14s ease;
 }
 
 .zac-color-custom:hover {
   border-color: var(--zac-text);
   color: var(--zac-text);
+  transform: scale(1.1);
 }
 
 .zac-color-native {
@@ -1750,7 +1815,7 @@
   cursor: pointer;
 }
 
-/* UI Size Segmented Pills */
+/* Segmented Pills (UI Size & Panel Position) */
 .zac-seg-bar {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1761,16 +1826,25 @@
   border: 1px solid var(--zac-border);
 }
 
+.zac-seg-bar.zac-seg-bar-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
 #zac-panel button.zac-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   height: 28px;
-  padding: 0 8px;
+  padding: 0 10px;
   border: none;
   border-radius: 999px;
   background: transparent;
   color: var(--zac-muted);
-  font-size: 0.88em;
+  font-size: 0.87em;
   font-weight: 500;
   cursor: pointer;
+  white-space: nowrap;
   transition: background-color 0.14s ease, color 0.14s ease;
 }
 
@@ -1806,16 +1880,44 @@
 .zac-slider-val {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-variant-numeric: tabular-nums;
-  font-size: 0.88em;
+  font-size: 0.86em;
   font-weight: 600;
   color: var(--zac-text);
 }
 
 .zac-range {
   width: 100%;
-  height: 5px;
+  height: 16px;
+  background: transparent;
   accent-color: var(--zac-accent);
   cursor: pointer;
+}
+
+.zac-range::-moz-range-track {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--zac-card);
+  border: 1px solid var(--zac-border);
+}
+
+.zac-range::-moz-range-progress {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--zac-accent);
+}
+
+.zac-range::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  border: 2px solid var(--zac-card);
+  background: var(--zac-accent);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+  transition: transform 0.12s ease;
+}
+
+.zac-range::-moz-range-thumb:hover {
+  transform: scale(1.12);
 }
 
 /* Stacked Full-Width Pill Footer */
