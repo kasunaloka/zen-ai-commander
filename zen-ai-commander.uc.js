@@ -18,9 +18,12 @@
 
   const PANEL_ID = "zac-panel";
   const BUTTON_ID = "zac-toolbar-button";
+  const FAB_ID = "zac-fab";
   const PREF_PREFIX = "extensions.zenaicommander.";
   const ZTGC_PREF = "extensions.zentabgroupcolors.map";
   const MAX_TOOL_ROUNDS = 5;
+  const MAX_WEB_TOOL_ROUNDS = 15;
+  const RISKY_CLICK_RE = /\b(delete|remove|pay|purchase|checkout|buy now|place order|confirm order|send email|publish|transfer|withdraw)\b/i;
 
   const ACCENT_PRESETS = [
     { hex: "#F2F2F2", name: "Mono White" },
@@ -127,7 +130,9 @@
     group_tabs: "layers",
     split_tabs: "columns",
     read_tab_content: "file",
-    read_folder_content: "folder"
+    read_folder_content: "folder",
+    inspect_page: "globe",
+    page_action: "pointer"
   };
 
   const SYSTEM_PROMPT = [
@@ -142,7 +147,8 @@
     "5. When grouping tabs with group_tabs or open_tabs(groupName), ALWAYS pick a short folder name, a hex color (#A8BCFF, #FFB078, #8AEB82, #FF8989, #CC96FC, #80DDE2, #FFDC72), and a matching icon id from: folder, home, briefcase, code, chat, star, heart, gamepad, music, video, book, cart, globe, bolt, flame, shield, rocket, sparkles, pin, coffee, terminal, bookmark, mail, cloud, database, cpu, palette, camera, headphones, tv, dollar, map, users, wrench, tree, leaf, sun, moon, mountain, droplet, flower.",
     "6. Never invent page contents if reading failed — state clearly what could not be read.",
     "7. If the user message has an [Attached context] block, those tabs/folders are the target of the request. Read them with tools when you need their content.",
-    "8. A [Note] at the start of a user message describes actions the user undid manually; trust the fresh browser context over earlier tool results."
+    "8. A [Note] at the start of a user message describes actions the user undid manually; trust the fresh browser context over earlier tool results.",
+    "9. For Website Control tasks (clicking buttons, filling forms, creating YouTube playlists, searching inside a site), ALWAYS call inspect_page first to get [eN] element refs, then use page_action. After opening a menu/modal (like YouTube 'Save' or 'Create new playlist'), call page_action(wait) briefly if needed and inspect_page again to see the new dialog elements. Never invent eN refs."
   ].join("\n");
 
   const TOOLS_SCHEMA = [
@@ -276,6 +282,46 @@
             folderName: { type: "string" },
             maxTabs: { type: "integer", minimum: 1, maximum: 8 }
           }
+        }
+      }
+    }
+  ];
+
+  const WEB_TOOLS_SCHEMA = [
+    {
+      type: "function",
+      function: {
+        name: "inspect_page",
+        description: "Inspect visible interactive elements (buttons, inputs, links, menus, active dialogs/modals) on the active tab or a specific tab. Returns indexed refs like e1, e2 for page_action.",
+        parameters: {
+          type: "object",
+          properties: {
+            tabIndex: { type: "integer", description: "Tab index (defaults to active tab)." },
+            query: { type: "string", description: "Optional filter substring to match element labels/placeholders." },
+            maxElements: { type: "integer", minimum: 10, maximum: 120, description: "Max elements to return (default 80)." }
+          }
+        }
+      }
+    },
+    {
+      type: "function",
+      function: {
+        name: "page_action",
+        description: "Interact with a webpage: click an element ref, type into an input, press a key, scroll, wait for UI updates, or navigate the tab to a URL.",
+        parameters: {
+          type: "object",
+          properties: {
+            action: { type: "string", enum: ["click", "type", "press_key", "scroll", "wait", "navigate"] },
+            ref: { type: "string", description: "Element ref from inspect_page (e.g. 'e14') for click/type/press_key." },
+            text: { type: "string", description: "Text to enter for action='type'." },
+            pressEnter: { type: "boolean", description: "Press Enter after typing (default false)." },
+            key: { type: "string", description: "Key name for action='press_key' (e.g. 'Enter', 'Escape', 'ArrowDown', 'Tab')." },
+            direction: { type: "string", enum: ["down", "up", "top", "bottom"], description: "Scroll direction for action='scroll'." },
+            ms: { type: "integer", minimum: 200, maximum: 3000, description: "Milliseconds to wait for action='wait' (default 700)." },
+            url: { type: "string", description: "Target URL for action='navigate'." },
+            tabIndex: { type: "integer", description: "Tab index (defaults to active tab)." }
+          },
+          required: ["action"]
         }
       }
     }
@@ -451,6 +497,12 @@
     terminal: [
       ["path", { d: "m4 17 6-6-6-6" }],
       ["path", { d: "M12 19h8" }]
+    ],
+    pointer: [
+      ["path", { d: "M4 4l7.07 17 2.51-7.39L21 11.07z" }]
+    ],
+    minus: [
+      ["path", { d: "M5 12h14" }]
     ]
   };
 
@@ -532,7 +584,8 @@
     const uiSize = UI_SIZES[rawUiSize] ? rawUiSize : "default";
     const rawMove = getStrPref("panelMove", "movable");
     const panelMove = rawMove === "fixed" ? "fixed" : "movable";
-    return { providerKey, preset, baseUrl, model, apiKey, shortcut, confirmThreshold, accent, bgColor, fontSize, iconSize, uiSize, panelMove };
+    const webControl = getBoolPref("webControl", true);
+    return { providerKey, preset, baseUrl, model, apiKey, shortcut, confirmThreshold, accent, bgColor, fontSize, iconSize, uiSize, panelMove, webControl };
   }
 
   function hasKey(providerKey) {
@@ -1059,6 +1112,278 @@
     };
   }
 
+  // ---------------- Website Control / Page Agent Bridge ----------------
+
+  const FRAME_PAGE_AGENT_SOURCE = `
+    (function() {
+      const req = __REQ_JSON__;
+      const send = (payload) => sendAsyncMessage("ZAC:PageAgentResult", Object.assign({ reqId: req.reqId }, payload));
+      try {
+        const win = content;
+        const doc = win && win.document;
+        if (!doc) { send({ ok: false, error: "No content document" }); return; }
+
+        const INTERACTIVE_SEL = [
+          "button", "a[href]", "input:not([type='hidden'])", "textarea", "select",
+          "[role='button']", "[role='menuitem']", "[role='option']", "[role='checkbox']",
+          "[role='tab']", "[role='link']", "[role='textbox']", "[contenteditable='true']",
+          "ytd-menu-service-item-renderer", "tp-yt-paper-item", "yt-button-shape button"
+        ].join(",");
+
+        const DIALOG_SEL = "[role='dialog'], [aria-modal='true'], dialog[open], tp-yt-paper-dialog, ytd-popup-container tp-yt-iron-dropdown, ytd-add-to-playlist-renderer";
+
+        const isVisible = (el) => {
+          if (!el || !el.getBoundingClientRect) return false;
+          const style = win.getComputedStyle(el);
+          if (!style || style.display === "none" || style.visibility === "hidden" || parseFloat(style.opacity) === 0) return false;
+          const r = el.getBoundingClientRect();
+          return r.width > 2 && r.height > 2;
+        };
+
+        const collectElements = (root, out, seen) => {
+          if (!root) return;
+          let nodes = [];
+          try { nodes = root.querySelectorAll(INTERACTIVE_SEL); } catch {}
+          for (const el of nodes) {
+            if (!seen.has(el) && isVisible(el)) { seen.add(el); out.push(el); }
+          }
+          let all = [];
+          try { all = root.querySelectorAll("*"); } catch {}
+          for (const el of all) {
+            if (el.shadowRoot) collectElements(el.shadowRoot, out, seen);
+          }
+        };
+
+        const findByRef = (root, ref) => {
+          if (!root) return null;
+          let found = null;
+          try { found = root.querySelector('[data-zac-ref="' + ref + '"]'); } catch {}
+          if (found) return found;
+          let all = [];
+          try { all = root.querySelectorAll("*"); } catch {}
+          for (const el of all) {
+            if (el.shadowRoot) {
+              found = findByRef(el.shadowRoot, ref);
+              if (found) return found;
+            }
+          }
+          return null;
+        };
+
+        const getLabel = (el) => {
+          const raw = el.getAttribute("aria-label")
+            || el.getAttribute("title")
+            || el.innerText
+            || el.textContent
+            || el.getAttribute("placeholder")
+            || el.getAttribute("name")
+            || "";
+          return String(raw).replace(/\\s+/g, " ").trim().slice(0, 80);
+        };
+
+        const flashEl = (el, accent) => {
+          try {
+            const prevOutline = el.style.outline;
+            const prevOffset = el.style.outlineOffset;
+            el.style.outline = "2px solid " + (accent || "#8B7CFF");
+            el.style.outlineOffset = "2px";
+            win.setTimeout(() => {
+              try { el.style.outline = prevOutline; el.style.outlineOffset = prevOffset; } catch {}
+            }, 650);
+          } catch {}
+        };
+
+        if (req.mode === "inspect") {
+          const maxEl = Math.max(10, Math.min(120, Number(req.maxElements) || 80));
+          const q = String(req.query || "").trim().toLowerCase();
+          const dialogEls = [];
+          const pageEls = [];
+          const seen = new Set();
+
+          let dialogs = [];
+          try { dialogs = Array.from(doc.querySelectorAll(DIALOG_SEL)).filter(isVisible); } catch {}
+          for (const dlg of dialogs) collectElements(dlg, dialogEls, seen);
+          collectElements(doc, pageEls, seen);
+
+          const ordered = [
+            ...dialogEls.map((el) => ({ el, inDialog: true })),
+            ...pageEls.map((el) => ({ el, inDialog: false }))
+          ];
+
+          const items = [];
+          let idx = 1;
+          for (const entry of ordered) {
+            const el = entry.el;
+            const tag = (el.tagName || "").toLowerCase();
+            const type = (el.getAttribute("type") || "").toLowerCase();
+            if (type === "password") continue;
+            const label = getLabel(el);
+            const placeholder = (el.getAttribute("placeholder") || "").trim().slice(0, 60);
+            const val = (tag === "input" || tag === "textarea" || tag === "select")
+              ? String(el.value || "").slice(0, 50)
+              : "";
+            if (!label && !placeholder && !val && tag !== "input" && tag !== "textarea") continue;
+            if (q && !(label + " " + placeholder + " " + tag + " " + val).toLowerCase().includes(q)) continue;
+
+            const ref = "e" + idx++;
+            el.setAttribute("data-zac-ref", ref);
+            items.push({
+              ref,
+              tag,
+              type: type || undefined,
+              role: el.getAttribute("role") || undefined,
+              label,
+              placeholder: placeholder || undefined,
+              value: val || undefined,
+              checked: el.checked === true || el.getAttribute("aria-checked") === "true" ? true : undefined,
+              inDialog: entry.inDialog || undefined
+            });
+            if (items.length >= maxEl) break;
+          }
+
+          send({
+            ok: true,
+            title: (doc.title || "").trim(),
+            url: String(win.location && win.location.href || ""),
+            hasDialog: dialogs.length > 0,
+            count: items.length,
+            elements: items
+          });
+          return;
+        }
+
+        if (req.mode === "act") {
+          const action = req.action;
+          if (action === "scroll") {
+            const dir = req.direction || "down";
+            if (dir === "top") win.scrollTo({ top: 0, behavior: "smooth" });
+            else if (dir === "bottom") win.scrollTo({ top: doc.documentElement.scrollHeight, behavior: "smooth" });
+            else win.scrollBy({ top: dir === "up" ? -520 : 520, behavior: "smooth" });
+            send({ ok: true, action: "scroll", direction: dir });
+            return;
+          }
+
+          const target = req.ref ? findByRef(doc, req.ref) : doc.activeElement;
+          if (!target && action !== "press_key") {
+            send({ ok: false, error: "Element ref '" + req.ref + "' not found. Call inspect_page to get fresh refs." });
+            return;
+          }
+
+          if (action === "click") {
+            target.scrollIntoView({ block: "center", inline: "nearest" });
+            flashEl(target, req.accent);
+            const evOpts = { bubbles: true, cancelable: true, view: win };
+            try { target.dispatchEvent(new win.PointerEvent("pointerdown", evOpts)); } catch {}
+            try { target.dispatchEvent(new win.MouseEvent("mousedown", evOpts)); } catch {}
+            try { target.dispatchEvent(new win.PointerEvent("pointerup", evOpts)); } catch {}
+            try { target.dispatchEvent(new win.MouseEvent("mouseup", evOpts)); } catch {}
+            target.click();
+            send({ ok: true, action: "click", ref: req.ref, label: getLabel(target) });
+            return;
+          }
+
+          if (action === "type") {
+            const typeAttr = (target.getAttribute && (target.getAttribute("type") || "").toLowerCase()) || "";
+            const acAttr = (target.getAttribute && (target.getAttribute("autocomplete") || "").toLowerCase()) || "";
+            if (typeAttr === "password" || acAttr.includes("cc-") || acAttr.includes("password")) {
+              send({ ok: false, error: "Blocked: typing into password or payment fields is not allowed." });
+              return;
+            }
+            target.scrollIntoView({ block: "center", inline: "nearest" });
+            flashEl(target, req.accent);
+            target.focus();
+            const text = String(req.text ?? "");
+            if (target.isContentEditable) {
+              target.textContent = text;
+            } else {
+              const proto = target.tagName === "TEXTAREA" ? win.HTMLTextAreaElement.prototype : win.HTMLInputElement.prototype;
+              const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+              if (setter) setter.call(target, text);
+              else target.value = text;
+            }
+            target.dispatchEvent(new win.InputEvent("input", { bubbles: true, data: text, inputType: "insertText" }));
+            target.dispatchEvent(new win.Event("change", { bubbles: true }));
+            if (req.pressEnter) {
+              target.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true, cancelable: true }));
+              target.dispatchEvent(new win.KeyboardEvent("keyup", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true }));
+              if (target.form && typeof target.form.requestSubmit === "function") {
+                try { target.form.requestSubmit(); } catch {}
+              }
+            }
+            send({ ok: true, action: "type", ref: req.ref, label: getLabel(target), length: text.length });
+            return;
+          }
+
+          if (action === "press_key") {
+            const k = String(req.key || "Enter");
+            const el = target || doc.activeElement || doc.body;
+            el.dispatchEvent(new win.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+            el.dispatchEvent(new win.KeyboardEvent("keyup", { key: k, bubbles: true }));
+            send({ ok: true, action: "press_key", key: k });
+            return;
+          }
+
+          send({ ok: false, error: "Unsupported page action: " + action });
+        }
+      } catch (err) {
+        send({ ok: false, error: String(err) });
+      }
+    })();
+  `;
+
+  let lastPageRefMap = new Map();
+
+  function isBlockedPageUrl(url) {
+    return !url || /^(about|chrome|moz-extension|resource|file|view-source):/i.test(url);
+  }
+
+  function runPageAgent(tab, payload) {
+    return new Promise((resolve) => {
+      if (!tab || !tab.linkedBrowser) {
+        resolve({ ok: false, error: "Tab is unavailable." });
+        return;
+      }
+      const url = tab.linkedBrowser.currentURI?.spec || "";
+      if (isBlockedPageUrl(url)) {
+        resolve({ ok: false, error: `Website control is blocked on internal page (${url || "empty"}).` });
+        return;
+      }
+      const mm = tab.linkedBrowser.messageManager;
+      if (!mm) {
+        resolve({ ok: false, error: "Tab messageManager is unavailable." });
+        return;
+      }
+
+      const reqId = `zac-pa-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      let settled = false;
+      let timer = null;
+
+      const finish = (res) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        try { mm.removeMessageListener("ZAC:PageAgentResult", onMsg); } catch {}
+        resolve(res);
+      };
+
+      const onMsg = (msg) => {
+        if (msg?.data?.reqId !== reqId) return;
+        finish(msg.data);
+      };
+
+      mm.addMessageListener("ZAC:PageAgentResult", onMsg);
+      timer = setTimeout(() => finish({ ok: false, error: "Page action timed out (4s)." }), 4000);
+
+      try {
+        const reqObj = { ...payload, reqId, accent: getConfig().accent };
+        const src = FRAME_PAGE_AGENT_SOURCE.replace("__REQ_JSON__", JSON.stringify(reqObj));
+        mm.loadFrameScript("data:text/javascript;charset=utf-8," + encodeURIComponent(src), false);
+      } catch (err) {
+        finish({ ok: false, error: String(err) });
+      }
+    });
+  }
+
   // ---------------- Tool Execution Engine ----------------
 
   // Reopen the N most recently closed tabs in this window.
@@ -1190,6 +1515,15 @@
       case "split_tabs": return args.action === "unsplit" ? "Exiting Split View…" : "Creating Zen Split View…";
       case "read_tab_content": return "Reading page content…";
       case "read_folder_content": return `Reading folder "${args.folderName || "active"}"…`;
+      case "inspect_page": return "Inspecting webpage elements…";
+      case "page_action": {
+        if (args.action === "click") return `Clicking ${args.ref || "element"}…`;
+        if (args.action === "type") return `Typing into ${args.ref || "field"}…`;
+        if (args.action === "navigate") return `Navigating to ${safeHostname(args.url || "") || "page"}…`;
+        if (args.action === "scroll") return `Scrolling ${args.direction || "down"}…`;
+        if (args.action === "wait") return "Waiting for page update…";
+        return `Running page ${args.action || "action"}…`;
+      }
       default: return `Running ${name}…`;
     }
   }
@@ -1562,6 +1896,96 @@
       };
     }
 
+    if (name === "inspect_page") {
+      if (!config.webControl) {
+        return { summary: "Website Control is disabled in Settings", status: "error", payload: { ok: false, error: "Enable Website Control in Settings to inspect or interact with pages." } };
+      }
+      const tab = Number.isInteger(args.tabIndex) ? tabs[args.tabIndex] : gBrowser.selectedTab;
+      if (!tab) return { summary: "Tab not found", status: "error", payload: { ok: false, error: "Tab index not found." } };
+      if (tab !== gBrowser.selectedTab) gBrowser.selectedTab = tab;
+      const res = await runPageAgent(tab, {
+        mode: "inspect",
+        query: args.query || "",
+        maxElements: args.maxElements || 80
+      });
+      if (!res.ok) return { summary: "Could not inspect page", status: "error", payload: res };
+      lastPageRefMap = new Map((res.elements || []).map((el) => [el.ref, el]));
+      return {
+        summary: `Inspected "${(res.title || "page").slice(0, 30)}" (${res.count} elements${res.hasDialog ? " · modal open" : ""})`,
+        status: "done",
+        payload: res
+      };
+    }
+
+    if (name === "page_action") {
+      if (!config.webControl) {
+        return { summary: "Website Control is disabled in Settings", status: "error", payload: { ok: false, error: "Enable Website Control in Settings to control webpages." } };
+      }
+      const tab = Number.isInteger(args.tabIndex) ? tabs[args.tabIndex] : gBrowser.selectedTab;
+      if (!tab) return { summary: "Tab not found", status: "error", payload: { ok: false, error: "Tab index not found." } };
+      if (tab !== gBrowser.selectedTab) gBrowser.selectedTab = tab;
+
+      const action = args.action;
+      if (action === "wait") {
+        const ms = Math.max(200, Math.min(3000, Number(args.ms) || 700));
+        await new Promise((r) => setTimeout(r, ms));
+        return { summary: `Waited ${(ms / 1000).toFixed(1)}s`, status: "done", payload: { ok: true, action: "wait", ms } };
+      }
+
+      if (action === "navigate") {
+        const norm = normalizeUrl(args.url);
+        if (!norm || isBlockedPageUrl(norm)) {
+          return { summary: "Invalid or blocked URL", status: "error", payload: { ok: false, error: "Invalid or blocked URL." } };
+        }
+        try {
+          if (typeof openTrustedLinkIn === "function") openTrustedLinkIn(norm, "current");
+          else if (typeof gBrowser.loadURI === "function") gBrowser.loadURI(Services.io.newURI(norm), { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() });
+          else tab.linkedBrowser.loadURI(Services.io.newURI(norm), { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() });
+        } catch (err) {
+          return { summary: "Navigation failed", status: "error", payload: { ok: false, error: String(err) } };
+        }
+        await new Promise((r) => setTimeout(r, 1100));
+        return { summary: `Navigated to ${safeHostname(norm) || norm}`, status: "done", payload: { ok: true, action: "navigate", url: norm } };
+      }
+
+      if (action === "click" && args.ref) {
+        const known = lastPageRefMap.get(args.ref);
+        const label = known?.label || "";
+        if (label && RISKY_CLICK_RE.test(label)) {
+          if (isMinimized) restoreFromFab();
+          const approved = await requestConfirm(
+            `Allow clicking "${label}"?`,
+            `Page: ${tab.label || "Active tab"}\nAction: click [${args.ref}] "${label}"`,
+            "Allow Click",
+            true
+          );
+          if (!approved) {
+            return { summary: `Denied clicking "${label}"`, status: "cancelled", payload: { ok: false, cancelled: true } };
+          }
+        }
+      }
+
+      const res = await runPageAgent(tab, {
+        mode: "act",
+        action,
+        ref: args.ref,
+        text: args.text,
+        pressEnter: Boolean(args.pressEnter),
+        key: args.key,
+        direction: args.direction
+      });
+      if (!res.ok) return { summary: res.error || `Page ${action} failed`, status: "error", payload: res };
+
+      const summary = action === "click"
+        ? `Clicked "${(res.label || args.ref || "element").slice(0, 32)}"`
+        : action === "type"
+          ? `Typed into "${(res.label || args.ref || "field").slice(0, 28)}"`
+          : action === "scroll"
+            ? `Scrolled ${res.direction || "down"}`
+            : `Pressed ${res.key || args.key || "key"}`;
+      return { summary, status: "done", payload: res };
+    }
+
     return { summary: `Unknown tool: ${name}`, status: "error", payload: { ok: false, error: `Unknown tool: ${name}` } };
   }
 
@@ -1583,10 +2007,11 @@
       headers["X-Title"] = "Zen AI Commander";
     }
 
+    const activeTools = config.webControl ? [...TOOLS_SCHEMA, ...WEB_TOOLS_SCHEMA] : TOOLS_SCHEMA;
     const body = {
       model: config.model,
       messages,
-      tools: TOOLS_SCHEMA,
+      tools: activeTools,
       tool_choice: "auto",
       temperature: 0.3,
       stream: true
@@ -1747,13 +2172,19 @@
   let selectedBg = BG_PRESETS[0].hex;
   let selectedUiSize = "default";
   let selectedPanelMove = "movable";
+  let selectedWebControl = true;
   let customCmdsList;
+  let fabWrap;
+  let fabBtn;
+  let fabStatusWrap;
+  let fabStatusText;
 
   // Runtime State
   let conversation = [];
   let attachedContexts = [];
   let pendingUndoNotes = [];
   let isBusy = false;
+  let isMinimized = false;
   let viewMode = "home"; // "home" | "chat" | "settings"
   let menuMode = null; // null | "slash" | "mention" | "model"
   let menuItems = [];
@@ -1837,6 +2268,16 @@
 
     shell?.classList.toggle("zac-pos-fixed", moveMode === "fixed");
     shell?.classList.toggle("zac-theme-light", lightBg);
+
+    if (fabWrap) {
+      fabWrap.style.setProperty("--zac-accent", color);
+      fabWrap.style.setProperty("--zac-accent-fg", getContrastColor(color));
+      fabWrap.style.setProperty("--zac-card", bg);
+      fabWrap.style.setProperty("--zac-card-elev", lightBg ? `color-mix(in srgb, ${bg} 93%, #000000)` : `color-mix(in srgb, ${bg} 88%, #ffffff)`);
+      fabWrap.style.setProperty("--zac-text", lightBg ? "#121215" : "#f3f3f5");
+      fabWrap.style.setProperty("--zac-border-strong", lightBg ? "rgba(0, 0, 0, 0.16)" : "rgba(255, 255, 255, 0.16)");
+      fabWrap.classList.toggle("zac-fab-light", lightBg);
+    }
 
     const folder = gBrowser.selectedTab?.closest?.("zen-folder") || null;
     const folderName = folder ? getFolderLabel(folder) : null;
@@ -2460,6 +2901,75 @@
     sendBtn.classList.toggle("zac-send-stop", busy);
     promptInput.disabled = busy;
     shell?.classList.toggle("zac-busy", busy);
+    if (fabWrap) {
+      fabWrap.classList.toggle("zac-fab-busy", busy);
+      if (!busy) setFabStatus("");
+    }
+  }
+
+  function setFabStatus(label) {
+    if (!fabStatusWrap || !fabStatusText) return;
+    if (label) {
+      fabStatusText.textContent = label;
+      fabStatusWrap.style.display = "inline-flex";
+    } else {
+      fabStatusText.textContent = "";
+      fabStatusWrap.style.display = "none";
+    }
+  }
+
+  function minimizeToFab(statusText = "") {
+    isMinimized = true;
+    ensureFloatingFab();
+    if (panel?.state === "open") {
+      try { panel.hidePopup(); } catch {}
+    }
+    if (fabWrap) {
+      fabWrap.classList.add("zac-fab-visible");
+      if (statusText) setFabStatus(statusText);
+    }
+  }
+
+  function restoreFromFab() {
+    isMinimized = false;
+    openCommander();
+  }
+
+  function ensureFloatingFab() {
+    if (fabWrap && fabWrap.isConnected) return fabWrap;
+    for (const stale of document.querySelectorAll(`#${FAB_ID}`)) stale.remove?.();
+
+    const host =
+      document.getElementById("tabbrowser-tabbox") ||
+      document.getElementById("browser") ||
+      document.documentElement;
+    if (!host) return null;
+
+    fabWrap = make("div", { id: FAB_ID, class: "zac-fab" });
+
+    fabStatusWrap = make("div", { class: "zac-fab-status" });
+    fabStatusWrap.style.display = "none";
+    fabStatusText = make("span", { class: "zac-fab-status-text", text: "" });
+    const fabStopBtn = make("button", { class: "zac-fab-stop", type: "button", title: "Stop AI" });
+    fabStopBtn.append(icon("stop", 10), make("span", { text: "Stop" }));
+    fabStopBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (isBusy && activeAbort) activeAbort.abort();
+      setFabStatus("");
+    }, { signal: instanceAbort.signal });
+    fabStatusWrap.append(fabStatusText, fabStopBtn);
+
+    fabBtn = make("button", { class: "zac-fab-btn", type: "button", title: `Zen AI Commander (${getConfig().shortcut})` });
+    fabBtn.append(icon("sparkle", 18));
+    fabBtn.addEventListener("click", () => {
+      if (panel?.state === "open") minimizeToFab();
+      else restoreFromFab();
+    }, { signal: instanceAbort.signal });
+
+    fabWrap.append(fabStatusWrap, fabBtn);
+    host.append(fabWrap);
+    applyThemeAccent();
+    return fabWrap;
   }
 
   function autoResizePrompt() {
@@ -2952,8 +3462,9 @@
       ];
 
       let finalText = "";
+      const maxRounds = config.webControl ? MAX_WEB_TOOL_ROUNDS : MAX_TOOL_ROUNDS;
 
-      for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+      for (let round = 0; round < maxRounds; round++) {
         let renderScheduled = false;
         let roundDone = false;
         let rafId = null;
@@ -3010,6 +3521,14 @@
             parsedArgs = call?.function?.arguments ? JSON.parse(call.function.arguments) : {};
           } catch {}
 
+          const stepDesc = describeToolRunning(fnName, parsedArgs);
+          if (fnName === "inspect_page" || fnName === "page_action") {
+            if (panel?.state === "open") minimizeToFab(stepDesc);
+            else setFabStatus(stepDesc);
+          } else if (isMinimized) {
+            setFabStatus(stepDesc);
+          }
+
           const toolUi = uiTurn.addToolTrace(fnName, parsedArgs);
           const result = await executeTool(fnName, parsedArgs, {
             requestConfirm,
@@ -3017,6 +3536,7 @@
           });
 
           toolUi.complete(result.status, result.summary, result.payload, result.undo);
+          if (isMinimized) setFabStatus(result.summary);
           applyThemeAccent();
 
           workingMessages.push({
@@ -3064,6 +3584,7 @@
     selectedBg = cfg.bgColor;
     selectedUiSize = cfg.uiSize;
     selectedPanelMove = cfg.panelMove;
+    selectedWebControl = cfg.webControl;
     if (customColorInput) customColorInput.value = cfg.accent;
     if (accentHexVal) accentHexVal.textContent = cfg.accent;
     if (customBgInput) customBgInput.value = cfg.bgColor;
@@ -3084,6 +3605,9 @@
     });
     panel?.querySelectorAll(".zac-seg-btn[data-move]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.move === selectedPanelMove);
+    });
+    panel?.querySelectorAll(".zac-seg-btn[data-web]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.web === (selectedWebControl ? "on" : "off"));
     });
 
     if (testConnStatus) {
@@ -3182,6 +3706,7 @@
     setIntPref("iconSize", Math.max(12, Math.min(20, Number(iconSizeInput?.value) || 14)));
     setStrPref("uiSize", selectedUiSize || "default");
     setStrPref("panelMove", selectedPanelMove === "fixed" ? "fixed" : "movable");
+    setBoolPref("webControl", Boolean(selectedWebControl));
 
     const toolbarBtn = document.getElementById(BUTTON_ID);
     if (toolbarBtn) toolbarBtn.setAttribute("tooltiptext", `Zen AI Commander (${getConfig().shortcut})`);
@@ -3234,6 +3759,10 @@
     newChatBtn.append(icon("plus", 13), make("span", { text: "New" }));
     newChatBtn.addEventListener("click", clearConversation);
 
+    const minBtn = make("button", { class: "zac-icon-btn", type: "button", title: "Minimize to corner button" });
+    minBtn.append(icon("minus", 14));
+    minBtn.addEventListener("click", () => minimizeToFab());
+
     gearBtn = make("button", { class: "zac-icon-btn", type: "button", title: "Settings" });
     gearBtn.append(icon("gear", 14));
     gearBtn.addEventListener("click", () => {
@@ -3250,7 +3779,7 @@
     closeBtn.append(icon("close", 14));
     closeBtn.addEventListener("click", () => panel.hidePopup());
 
-    headerActions.append(newChatBtn, gearBtn, closeBtn);
+    headerActions.append(newChatBtn, minBtn, gearBtn, closeBtn);
     const dragPill = make("div", { class: "zac-drag-pill", title: "Drag to move inside Zen · Double-click to center" });
     header.append(dragPill, brand, headerActions);
 
@@ -3518,6 +4047,25 @@
     }
     posBlock.append(moveSegBar);
 
+    // Website Control Toggle (DOM Click / Type / YouTube Automation)
+    const webCtrlBlock = make("div", { class: "zac-appear-block" });
+    webCtrlBlock.append(make("span", { class: "zac-field-label", text: "Website Control (Click & Type on Pages)" }));
+    const webSegBar = make("div", { class: "zac-seg-bar zac-seg-bar-2" });
+    for (const opt of [
+      { key: "on", iconName: "pointer", label: "Enabled", tip: "Allow AI to inspect & interact with websites (with safety checks)" },
+      { key: "off", iconName: "lock", label: "Disabled", tip: "Read-only page mode (tab & folder control only)" }
+    ]) {
+      const btn = make("button", { class: "zac-seg-btn zac-seg-btn-icon", type: "button", title: opt.tip });
+      btn.dataset.web = opt.key;
+      btn.append(icon(opt.iconName, 12), make("span", { text: opt.label }));
+      btn.addEventListener("click", () => {
+        selectedWebControl = opt.key === "on";
+        webSegBar.querySelectorAll(".zac-seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      });
+      webSegBar.append(btn);
+    }
+    webCtrlBlock.append(webSegBar);
+
     // UI Size Segmented Pills
     const uiSizeBlock = make("div", { class: "zac-appear-block" });
     uiSizeBlock.append(make("span", { class: "zac-field-label", text: "UI / Panel Size" }));
@@ -3586,7 +4134,7 @@
     });
 
     appearHead.append(resetAppearBtn);
-    appearCard.append(appearHead, colorBlock, bgBlock, posBlock, uiSizeBlock, slidersGrid);
+    appearCard.append(appearHead, colorBlock, bgBlock, posBlock, webCtrlBlock, uiSizeBlock, slidersGrid);
 
     // ---- Custom Slash Commands Card ----
     const customCmdsCard = make("div", { class: "zac-appear-card zac-custom-card" });
@@ -3965,7 +4513,11 @@
     for (const el of document.querySelectorAll(`#${BUTTON_ID}`)) {
       try { el.remove?.(); } catch {}
     }
+    for (const el of document.querySelectorAll(`#${FAB_ID}`)) {
+      try { el.remove?.(); } catch {}
+    }
     panel = null;
+    fabWrap = null;
   };
 
   function init() {
@@ -4001,8 +4553,12 @@
     }, { signal: instanceAbort.signal });
 
     injectToolbarButton();
+    ensureFloatingFab();
     injectRetryTimer = setTimeout(() => {
-      if (!instanceAbort.signal.aborted) injectToolbarButton();
+      if (!instanceAbort.signal.aborted) {
+        injectToolbarButton();
+        ensureFloatingFab();
+      }
     }, 1200);
   }
 
