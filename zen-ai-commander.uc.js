@@ -104,6 +104,8 @@
     { id: "folder", icon: "folder", label: "Summarize folder", sub: "Read every tab in the current Zen folder", prompt: "Summarize all tabs inside the current folder and highlight key takeaways." },
     { id: "group", icon: "layers", label: "Auto-group tabs", sub: "Sort loose tabs into colored folders", prompt: "Group my ungrouped open tabs into clean Zen folders by topic with fitting colors and icons." },
     { id: "dupes", icon: "trash", label: "Close duplicates", sub: "Find and close repeated tabs", prompt: "Find and close duplicate open tabs." },
+    { id: "sleep", icon: "moon", label: "Sleep all tabs", sub: "Unload inactive tabs to free RAM", action: "sleep" },
+    { id: "split", icon: "columns", label: "Split View", sub: "Tile tabs side-by-side (or unsplit)", action: "split" },
     { id: "sinhala", icon: "languages", label: "Sinhala summary", sub: "Summarize the active page in Sinhala", prompt: "Read the active tab and write a clear summary of it in Sinhala." },
     { id: "tabs", icon: "list", label: "Tab overview", sub: "What's open, grouped by topic", prompt: "Give me a short overview of my open tabs grouped by topic, and point out any I could probably close." },
     { id: "model", icon: "cpu", label: "Switch model", sub: "Pick a provider and model", action: "model" },
@@ -117,6 +119,7 @@
     close_tabs: "trash",
     manage_tabs: "wrench",
     group_tabs: "layers",
+    split_tabs: "columns",
     read_tab_content: "file",
     read_folder_content: "folder"
   };
@@ -126,7 +129,7 @@
     "You control browser tabs, organize tabs into Zen folders (with optional colors and icons), and read web pages or folders to summarize them.",
     "Reply concisely in the same language/style the user uses (English, Sinhala, or Sinhlish).",
     "Rules:",
-    "1. For tab actions (opening, closing, switching, pinning, muting, grouping), ALWAYS call the provided tools.",
+    "1. For tab actions (opening, closing, switching, pinning, muting, sleeping/unloading, split view, grouping), ALWAYS call the provided tools.",
     "2. Check the open tabs list in context before referencing tab indices.",
     "3. When asked to open multiple tabs (e.g., 'YouTube tabs 5k open karanna'), call open_tabs with url and count.",
     "4. When asked to summarize the active tab, a specific tab, or a folder, call read_tab_content or read_folder_content first, then write a crisp Markdown summary.",
@@ -195,14 +198,17 @@
       type: "function",
       function: {
         name: "manage_tabs",
-        description: "Activate, pin, unpin, mute, unmute, reload, or duplicate tabs by index.",
+        description: "Activate, pin, unpin, mute, unmute, reload, duplicate, or sleep (unload from RAM) tabs by index or all inactive tabs.",
         parameters: {
           type: "object",
           properties: {
-            action: { type: "string", enum: ["activate", "pin", "unpin", "mute", "unmute", "reload", "duplicate"] },
-            tabIndices: { type: "array", items: { type: "integer" } }
+            action: { type: "string", enum: ["activate", "pin", "unpin", "mute", "unmute", "reload", "duplicate", "sleep"] },
+            tabIndices: { type: "array", items: { type: "integer" } },
+            allInactive: { type: "boolean", description: "For sleep: unload all inactive open tabs instead of listing indices." },
+            excludePinned: { type: "boolean", description: "For sleep with allInactive: keep pinned tabs awake (default false)." },
+            excludeAudible: { type: "boolean", description: "For sleep with allInactive: keep tabs playing audio awake (default true)." }
           },
-          required: ["action", "tabIndices"]
+          required: ["action"]
         }
       }
     },
@@ -220,6 +226,22 @@
             icon: { type: "string" }
           },
           required: ["tabIndices", "name"]
+        }
+      }
+    },
+    {
+      type: "function",
+      function: {
+        name: "split_tabs",
+        description: "Combine 2–4 tabs into Zen Browser Split View (side-by-side, stacked, or grid), optionally opening URLs first, or exit Split View.",
+        parameters: {
+          type: "object",
+          properties: {
+            action: { type: "string", enum: ["split", "unsplit"], description: "Whether to enter Split View (default) or exit the current Split View." },
+            tabIndices: { type: "array", items: { type: "integer" }, description: "Indices of 2–4 existing open tabs to split together." },
+            urls: { type: "array", items: { type: "string" }, description: "Optional URLs to open and split together." },
+            layout: { type: "string", enum: ["vsep", "hsep", "grid"], description: "Split layout: vsep (side-by-side, default), hsep (top/bottom), or grid." }
+          }
         }
       }
     },
@@ -412,6 +434,17 @@
     move: [
       ["path", { d: "M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3" }],
       ["path", { d: "M2 12h20M12 2v20" }]
+    ],
+    moon: [
+      ["path", { d: "M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" }]
+    ],
+    columns: [
+      ["rect", { x: "3", y: "3", width: "18", height: "18", rx: "2" }],
+      ["path", { d: "M12 3v18" }]
+    ],
+    terminal: [
+      ["path", { d: "m4 17 6-6-6-6" }],
+      ["path", { d: "M12 19h8" }]
     ]
   };
 
@@ -523,6 +556,32 @@
     const t = String(text || "").trim();
     if (!t || t.startsWith("/")) return;
     setStrPref("recent", JSON.stringify([t, ...getRecents().filter((r) => r !== t)].slice(0, 6)));
+  }
+
+  function getCustomCommands() {
+    try {
+      const list = JSON.parse(getStrPref("customCommands", "[]"));
+      if (!Array.isArray(list)) return [];
+      return list.filter((c) => c && typeof c.id === "string" && c.id.trim() && typeof c.prompt === "string" && c.prompt.trim());
+    } catch {
+      return [];
+    }
+  }
+
+  function saveCustomCommands(list) {
+    setStrPref("customCommands", JSON.stringify(list.slice(0, 24)));
+  }
+
+  function getAllCommands() {
+    const custom = getCustomCommands().map((c) => ({
+      id: c.id,
+      icon: "terminal",
+      label: c.label || `/${c.id}`,
+      sub: c.prompt.length > 62 ? `${c.prompt.slice(0, 62)}…` : c.prompt,
+      prompt: c.prompt,
+      custom: true
+    }));
+    return [...COMMANDS, ...custom];
   }
 
   // ---------------- DOM Helpers ----------------
@@ -1008,6 +1067,106 @@
     return restored;
   }
 
+  // Unload (sleep) tabs from RAM using Zen/Firefox's explicitUnloadTabs or discardBrowser API.
+  function sleepTabList(targetTabs, { excludePinned = false, excludeAudible = true } = {}) {
+    const touched = [];
+    let skippedActive = 0;
+    let skippedAlreadyAsleep = 0;
+    let skippedAudible = 0;
+    let skippedPinned = 0;
+
+    const toUnload = [];
+    for (const tab of targetTabs) {
+      if (!tab || tab.closing) continue;
+      if (tab === gBrowser.selectedTab) { skippedActive++; continue; }
+      if (excludePinned && tab.pinned) { skippedPinned++; continue; }
+      if (excludeAudible && tab.soundPlaying) { skippedAudible++; continue; }
+      if (tab.hasAttribute?.("pending") || !tab.linkedPanel) { skippedAlreadyAsleep++; continue; }
+      toUnload.push(tab);
+    }
+
+    if (toUnload.length) {
+      let bulkDone = false;
+      if (typeof gBrowser.explicitUnloadTabs === "function") {
+        try {
+          gBrowser.explicitUnloadTabs(toUnload);
+          touched.push(...toUnload);
+          bulkDone = true;
+        } catch {}
+      }
+      if (!bulkDone && typeof gBrowser.discardBrowser === "function") {
+        for (const tab of toUnload) {
+          try {
+            gBrowser.discardBrowser(tab);
+            touched.push(tab);
+          } catch {}
+        }
+      }
+    }
+
+    return {
+      sleptCount: touched.length,
+      skippedActive,
+      skippedAlreadyAsleep,
+      skippedAudible,
+      skippedPinned,
+      touched
+    };
+  }
+
+  function getZenSplitter() {
+    return window.gZenViewSplitter || (typeof gZenViewSplitter !== "undefined" ? gZenViewSplitter : null);
+  }
+
+  function isTabInSplitView(tab) {
+    if (!tab) return false;
+    return Boolean(tab.splitView || tab.hasAttribute?.("zen-split-view") || tab.closest?.("zen-split-view-wrapper"));
+  }
+
+  function unsplitZenView() {
+    const splitter = getZenSplitter();
+    if (!splitter) return { ok: false, error: "Zen Split View API is unavailable in this window." };
+    try {
+      if (typeof splitter.unsplitCurrentView === "function") {
+        splitter.unsplitCurrentView();
+        return { ok: true };
+      }
+      if (typeof splitter.toggleShortcut === "function") {
+        splitter.toggleShortcut("unsplit");
+        return { ok: true };
+      }
+      if (typeof splitter.removeTabFromGroup === "function" && gBrowser.selectedTab) {
+        splitter.removeTabFromGroup(gBrowser.selectedTab);
+        return { ok: true };
+      }
+      return { ok: false, error: "No supported unsplit method found on gZenViewSplitter." };
+    } catch (err) {
+      return { ok: false, error: err?.message || String(err) };
+    }
+  }
+
+  function splitTabsWithZen(targetTabs, layout = "vsep") {
+    const splitter = getZenSplitter();
+    if (!splitter || typeof splitter.splitTabs !== "function") {
+      return { ok: false, error: "Zen Split View API (gZenViewSplitter) is unavailable." };
+    }
+    const unique = [];
+    for (const t of targetTabs) {
+      if (t && !t.closing && !unique.includes(t)) unique.push(t);
+    }
+    if (unique.length < 2) {
+      return { ok: false, error: "Need at least 2 distinct open tabs to create a Split View." };
+    }
+    const capped = unique.slice(0, 4);
+    const validLayout = ["vsep", "hsep", "grid"].includes(layout) ? layout : "vsep";
+    try {
+      splitter.splitTabs(capped, validLayout);
+      return { ok: true, count: capped.length, layout: validLayout, tabs: capped };
+    } catch (err) {
+      return { ok: false, error: err?.message || String(err) };
+    }
+  }
+
   function describeToolRunning(name, args = {}) {
     switch (name) {
       case "list_tabs": return "Listing open tabs…";
@@ -1016,8 +1175,9 @@
         return `Opening ${count} tab${count === 1 ? "" : "s"}…`;
       }
       case "close_tabs": return args.duplicates ? "Finding duplicate tabs…" : "Closing tabs…";
-      case "manage_tabs": return `Running ${args.action || "tab"} action…`;
+      case "manage_tabs": return args.action === "sleep" ? "Putting tabs to sleep…" : `Running ${args.action || "tab"} action…`;
       case "group_tabs": return `Grouping tabs into "${args.name || "Folder"}"…`;
+      case "split_tabs": return args.action === "unsplit" ? "Exiting Split View…" : "Creating Zen Split View…";
       case "read_tab_content": return "Reading page content…";
       case "read_folder_content": return `Reading folder "${args.folderName || "active"}"…`;
       default: return `Running ${name}…`;
@@ -1167,6 +1327,42 @@
 
     if (name === "manage_tabs") {
       const action = args.action;
+
+      if (action === "sleep") {
+        const useAll = Boolean(args.allInactive) || !Array.isArray(args.tabIndices) || !args.tabIndices.length;
+        const targetTabs = useAll ? tabs : args.tabIndices.map((i) => tabs[i]).filter(Boolean);
+        const res = sleepTabList(targetTabs, {
+          excludePinned: Boolean(args.excludePinned),
+          excludeAudible: args.excludeAudible !== false
+        });
+        const summary = res.sleptCount
+          ? `Slept ${res.sleptCount} tab${res.sleptCount === 1 ? "" : "s"}`
+          : "No awake inactive tabs to sleep";
+        return {
+          summary,
+          status: "done",
+          payload: {
+            ok: true,
+            action: "sleep",
+            sleptCount: res.sleptCount,
+            skippedActive: res.skippedActive,
+            skippedAlreadyAsleep: res.skippedAlreadyAsleep,
+            skippedAudible: res.skippedAudible,
+            skippedPinned: res.skippedPinned
+          },
+          undo: res.touched.length
+            ? () => {
+                let woken = 0;
+                for (const t of res.touched) {
+                  if (!t?.isConnected) continue;
+                  try { gBrowser.reloadTab(t); woken++; } catch {}
+                }
+                return woken > 0;
+              }
+            : undefined
+        };
+      }
+
       const indices = Array.isArray(args.tabIndices) ? args.tabIndices : [];
       const targetTabs = indices.map((i) => tabs[i]).filter(Boolean);
       if (!targetTabs.length) {
@@ -1236,6 +1432,59 @@
             }
           } catch {}
           return false;
+        }
+      };
+    }
+
+    if (name === "split_tabs") {
+      const action = args.action === "unsplit" ? "unsplit" : "split";
+      if (action === "unsplit") {
+        const res = unsplitZenView();
+        if (!res.ok) return { summary: "Could not exit Split View", status: "error", payload: res };
+        return { summary: "Exited Split View", status: "done", payload: { ok: true, action: "unsplit" } };
+      }
+
+      const layout = ["vsep", "hsep", "grid"].includes(args.layout) ? args.layout : "vsep";
+      const openedTabs = [];
+      let targetTabs = [];
+
+      if (Array.isArray(args.tabIndices) && args.tabIndices.length) {
+        targetTabs = args.tabIndices.map((i) => tabs[i]).filter(Boolean);
+      }
+      if (Array.isArray(args.urls) && args.urls.length) {
+        for (const u of args.urls.slice(0, 4)) {
+          const norm = normalizeUrl(u);
+          if (!norm) continue;
+          const t = openSingleTab(norm, true);
+          if (t) {
+            openedTabs.push(t);
+            targetTabs.push(t);
+          }
+        }
+      }
+      if (targetTabs.length < 2) {
+        const active = gBrowser.selectedTab;
+        const activeIdx = tabs.indexOf(active);
+        const fallbackNext = tabs[activeIdx + 1] || tabs[activeIdx - 1];
+        if (active && !targetTabs.includes(active)) targetTabs.unshift(active);
+        if (fallbackNext && !targetTabs.includes(fallbackNext)) targetTabs.push(fallbackNext);
+      }
+
+      const res = splitTabsWithZen(targetTabs, layout);
+      if (!res.ok) return { summary: "Split View failed", status: "error", payload: res };
+      const layoutLabel = layout === "hsep" ? "stacked" : layout === "grid" ? "grid" : "side-by-side";
+      return {
+        summary: `Split ${res.count} tabs (${layoutLabel})`,
+        status: "done",
+        payload: { ok: true, action: "split", count: res.count, layout, titles: res.tabs.map((t) => t.label || "Untitled") },
+        undo: () => {
+          const u = unsplitZenView();
+          for (const t of openedTabs) {
+            if (t?.isConnected && !t.closing) {
+              try { gBrowser.removeTab(t, { animate: true }); } catch {}
+            }
+          }
+          return u.ok;
         }
       };
     }
@@ -1489,6 +1738,7 @@
   let selectedBg = BG_PRESETS[0].hex;
   let selectedUiSize = "default";
   let selectedPanelMove = "movable";
+  let customCmdsList;
 
   // Runtime State
   let conversation = [];
@@ -1975,13 +2225,14 @@
 
   function openSlashMenu(query = "") {
     const q = query.trim().toLowerCase();
-    const matched = COMMANDS.filter((c) => (
+    const matched = getAllCommands().filter((c) => (
       !q || c.id.includes(q) || c.label.toLowerCase().includes(q) || c.sub.toLowerCase().includes(q)
     ));
 
     menuMode = "slash";
     menuIndex = 0;
     const items = matched.map((cmd) => ({
+      group: cmd.custom ? "Custom Commands" : "Built-in",
       icon: cmd.icon,
       label: cmd.label,
       sub: cmd.sub,
@@ -2007,6 +2258,34 @@
     }
     if (cmd.action === "model") {
       openModelMenu();
+      return;
+    }
+    if (cmd.action === "sleep") {
+      const res = sleepTabList(Array.from(gBrowser.tabs || []), { excludePinned: false, excludeAudible: true });
+      if (res.sleptCount) {
+        const extra = res.skippedAudible ? ` · kept ${res.skippedAudible} playing audio` : "";
+        showToast(`Slept ${res.sleptCount} tab${res.sleptCount === 1 ? "" : "s"}${extra}`);
+      } else {
+        showToast("All inactive tabs are already asleep");
+      }
+      return;
+    }
+    if (cmd.action === "split") {
+      if (extraText) {
+        runUserPrompt(`Use Zen Split View: ${extraText}`);
+        return;
+      }
+      const tabs = Array.from(gBrowser.tabs || []);
+      const active = gBrowser.selectedTab;
+      if (isTabInSplitView(active)) {
+        const u = unsplitZenView();
+        showToast(u.ok ? "Exited Split View" : (u.error || "Could not exit Split View"), u.ok ? "info" : "warn");
+        return;
+      }
+      const idx = tabs.indexOf(active);
+      const pair = [active, tabs[idx + 1] || tabs[idx - 1]].filter(Boolean);
+      const res = splitTabsWithZen(pair, "vsep");
+      showToast(res.ok ? `Split ${res.count} tabs side-by-side` : (res.error || "Split View unavailable"), res.ok ? "info" : "warn");
       return;
     }
     if (cmd.prompt) {
@@ -2604,12 +2883,12 @@
     const clean = String(text || "").trim();
     if (!clean || isBusy) return;
 
-    // Handle direct typed slash command like "/summarize" or "/new"
+    // Handle direct typed slash command like "/summarize", "/split", or custom "/mycmd"
     if (clean.startsWith("/")) {
       const parts = clean.slice(1).split(/\s+/);
       const cmdId = (parts[0] || "").toLowerCase();
       const extra = parts.slice(1).join(" ").trim();
-      const matched = COMMANDS.find((c) => c.id === cmdId);
+      const matched = getAllCommands().find((c) => c.id === cmdId);
       if (matched) {
         promptInput.value = "";
         autoResizePrompt();
@@ -2810,6 +3089,36 @@
     }
     updateModelSelectorUI();
     applyThemeAccent();
+    renderCustomCommandsSettings();
+  }
+
+  function renderCustomCommandsSettings() {
+    if (!customCmdsList) return;
+    const list = getCustomCommands();
+    customCmdsList.replaceChildren();
+    if (!list.length) {
+      customCmdsList.append(make("div", { class: "zac-custom-empty", text: "No custom commands yet. Add one below (e.g. /fix, /translate)." }));
+      return;
+    }
+    for (const cmd of list) {
+      const row = make("div", { class: "zac-custom-row" });
+      const info = make("div", { class: "zac-custom-info" });
+      const top = make("div", { class: "zac-custom-top" });
+      top.append(
+        make("span", { class: "zac-pop-badge", text: `/${cmd.id}` }),
+        make("span", { class: "zac-custom-label", text: cmd.label || cmd.id })
+      );
+      info.append(top, make("div", { class: "zac-custom-prompt", text: cmd.prompt }));
+      const delBtn = make("button", { class: "zac-mini-icon-btn", type: "button", title: `Delete /${cmd.id}` });
+      delBtn.append(icon("trash", 12));
+      delBtn.addEventListener("click", () => {
+        saveCustomCommands(getCustomCommands().filter((c) => c.id !== cmd.id));
+        renderCustomCommandsSettings();
+        showToast(`Deleted /${cmd.id}`);
+      });
+      row.append(info, delBtn);
+      customCmdsList.append(row);
+    }
   }
 
   async function testProviderConnection() {
@@ -2990,7 +3299,7 @@
     hero.append(heroBadge, homeGreeting, heroSub);
 
     const pillRail = make("div", { class: "zac-pill-rail" });
-    for (const cmd of COMMANDS.filter((c) => c.prompt)) {
+    for (const cmd of COMMANDS.filter((c) => c.prompt || c.id === "sleep" || c.id === "split")) {
       const pill = make("button", { class: "zac-quick-pill", type: "button", title: `${cmd.sub} (/${cmd.id})` });
       pill.append(icon(cmd.icon, 13), make("span", { text: cmd.label }));
       pill.addEventListener("click", () => executeSlashCommand(cmd));
@@ -3274,6 +3583,50 @@
     appearHead.append(resetAppearBtn);
     appearCard.append(appearHead, colorBlock, bgBlock, posBlock, uiSizeBlock, slidersGrid);
 
+    // ---- Custom Slash Commands Card ----
+    const customCmdsCard = make("div", { class: "zac-appear-card zac-custom-card" });
+    const customHead = make("div", { class: "zac-appear-head" });
+    customHead.append(
+      make("span", { class: "zac-appear-title", text: "Custom Slash Commands" }),
+      make("span", { class: "zac-hex-tag", text: "/your-cmd" })
+    );
+
+    customCmdsList = make("div", { class: "zac-custom-list" });
+
+    const addForm = make("div", { class: "zac-custom-form" });
+    const addRowTop = make("div", { class: "zac-custom-form-row" });
+    const cmdIdInput = make("input", { class: "zac-input", type: "text", placeholder: "id (e.g. translate)" });
+    const cmdLabelInput = make("input", { class: "zac-input", type: "text", placeholder: "Label (e.g. Translate Sinhala)" });
+    addRowTop.append(cmdIdInput, cmdLabelInput);
+
+    const addRowBot = make("div", { class: "zac-custom-form-bot" });
+    const cmdPromptInput = make("input", { class: "zac-input", type: "text", placeholder: "Prompt template (e.g. Translate the active tab to Sinhala)" });
+    const addCmdBtn = make("button", { class: "zac-btn zac-btn-outline zac-custom-add-btn", type: "button" });
+    addCmdBtn.append(icon("plus", 12), make("span", { text: "Add" }));
+    addCmdBtn.addEventListener("click", () => {
+      const rawId = cmdIdInput.value.trim().replace(/^\/+/, "").toLowerCase().replace(/[^a-z0-9_-]/g, "");
+      const label = cmdLabelInput.value.trim();
+      const prompt = cmdPromptInput.value.trim();
+      if (!rawId) { showToast("Enter a command id (letters/numbers)", "warn"); return; }
+      if (!prompt) { showToast("Enter a prompt for the command", "warn"); return; }
+      if (COMMANDS.some((c) => c.id === rawId)) {
+        showToast(`/${rawId} is a built-in command`, "warn");
+        return;
+      }
+      const existing = getCustomCommands().filter((c) => c.id !== rawId);
+      existing.push({ id: rawId, label: label || rawId, prompt });
+      saveCustomCommands(existing);
+      cmdIdInput.value = "";
+      cmdLabelInput.value = "";
+      cmdPromptInput.value = "";
+      renderCustomCommandsSettings();
+      showToast(`Added /${rawId}`);
+    });
+    addRowBot.append(cmdPromptInput, addCmdBtn);
+    addForm.append(addRowTop, addRowBot);
+
+    customCmdsCard.append(customHead, customCmdsList, addForm);
+
     const setFooter = make("div", { class: "zac-settings-footer" });
     const saveBtn = make("button", { class: "zac-btn zac-btn-primary zac-btn-full", type: "button", text: "Save Settings" });
     saveBtn.addEventListener("click", saveSettings);
@@ -3286,7 +3639,7 @@
     });
     setFooter.append(saveBtn, cancelBtn);
 
-    settingsView.append(setTop, grid, connRow, appearCard, setFooter);
+    settingsView.append(setTop, grid, connRow, appearCard, customCmdsCard, setFooter);
 
     // ---- Confirmation Slot ----
     confirmSlot = make("div", { class: "zac-confirm-slot" });

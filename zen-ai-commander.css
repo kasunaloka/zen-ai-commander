@@ -1967,6 +1967,91 @@
   padding-top: 2px;
 }
 
+/* Custom Slash Commands Card */
+.zac-custom-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.zac-custom-empty {
+  font-size: 0.88em;
+  color: var(--zac-muted);
+  padding: 6px 2px;
+}
+
+.zac-custom-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--zac-border);
+  background: var(--zac-card);
+}
+
+.zac-custom-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.zac-custom-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.zac-custom-label {
+  font-size: 0.9em;
+  font-weight: 500;
+  color: var(--zac-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.zac-custom-prompt {
+  font-size: 0.82em;
+  color: var(--zac-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.zac-custom-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.zac-custom-form-row {
+  display: grid;
+  grid-template-columns: 0.85fr 1.15fr;
+  gap: 8px;
+}
+
+.zac-custom-form-bot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.zac-custom-form-bot input.zac-input {
+  flex: 1 1 auto;
+}
+
+#zac-panel button.zac-custom-add-btn {
+  flex-shrink: 0;
+  height: 35px;
+  padding: 0 14px;
+}
+
 /* ---------------- Full-Pill Shared Buttons ---------------- */
 
 #zac-panel button.zac-btn {

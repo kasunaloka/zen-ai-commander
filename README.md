@@ -6,7 +6,8 @@ A monochrome obsidian, keyboard-first agentic AI command bar for **Zen Browser**
 
 - **Customizable Accent & Background Colors, Position Lock & Sizing** — Pick from 9 curated accent colors and 9 surface backgrounds (from Pitch Black & Obsidian to Midnight, Forest, Plum, and Paper Light) or any custom hex color with automatic surface/text contrast, toggle **Panel Position** between **Fixed (Top Center)** and **Movable (Inside Zen Window)**, adjust font size (`11px`–`17px`) and icon size (`12px`–`20px`) with live sliders, and switch panel width (`Compact 520px`, `Default 600px`, `Wide 720px`, `XL 860px`) directly inside Settings.
 - **Calm Centered Home → Thread → Settings** — Opens with a centered time-of-day greeting, monochrome pill quick actions, active-tab context bar (with 1-click attach pills), and recent prompts; transitions smoothly into a clean conversation thread with an **Expand / Compact (`600px` ↔ `760px`)** toggle.
-- **`/` Slash Command Palette** — Type `/` (or click `/`) for instant keyboard-navigable commands (`/summarize`, `/folder`, `/group`, `/dupes`, `/sinhala`, `/tabs`, `/model`, `/new`, `/settings`).
+- **`/` Slash Command Palette + Custom Commands** — Type `/` (or click `/`) for built-in commands (`/summarize`, `/folder`, `/group`, `/dupes`, `/sleep`, `/split`, `/sinhala`, `/tabs`, `/model`, `/new`, `/settings`) plus your own **Custom Slash Commands** created in Settings.
+- **Zen Split View & Tab Sleep Control** — Tile tabs side-by-side (`vsep`), stacked (`hsep`), or grid via `/split` or natural prompts (`"split YouTube and Notion"`), and unload inactive tabs from RAM via instant `/sleep` or `"sleep all tabs"`.
 - **`@` Tab & Folder Context Attachments** — Type `@` (or click `@` / the header status pill) to fuzzy-search and attach open tabs or entire Zen folders as removable pill chips inside the composer.
 - **Connected Run Timeline + 1-Click `Undo`** — Reasoning (`deepseek-reasoner` / R1) and every browser tool call render along a vertical timeline with live elapsed timers (`0.4s`), expandable JSON Input/Output inspectors, and **1-click `Undo`** on reversible actions (`open_tabs`, `close_tabs`, `manage_tabs`, `group_tabs`).
 - **Message Editing, History Cycling & Smart Scroll** — Press `↑` / `↓` in an empty composer to cycle recent prompts, hover any user message to **Edit & Re-run** from that turn, and scroll freely while streaming with a floating jump-to-latest button.
@@ -47,3 +48,4 @@ A monochrome obsidian, keyboard-first agentic AI command bar for **Zen Browser**
 | `extensions.zenaicommander.fontSize` | `13` | Base UI font size in px (`11`–`17`) |
 | `extensions.zenaicommander.iconSize` | `14` | Base icon size in px (`12`–`20`) |
 | `extensions.zenaicommander.uiSize` | `default` | Panel size (`compact`, `default`, `wide`, `xl`) |
+| `extensions.zenaicommander.customCommands` | `[]` | JSON array of user-defined custom `/` slash commands |
