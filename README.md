@@ -1,22 +1,24 @@
 # Zen AI Commander
 
-An AI-powered command palette mod for **Zen Browser** (Sine / Cosine) that lets you control tabs, auto-group folders, and summarize web pages or entire tab folders using **DeepSeek** or any OpenAI-compatible API (OpenRouter, OpenAI, Gemini, or local Ollama).
+An agentic AI command palette for **Zen Browser** (Sine / Cosine) styled after **shadcn/ui AI Elements** — powered by **DeepSeek** or any OpenAI-compatible API (OpenRouter, OpenAI, Gemini, or local Ollama).
 
-## Features
+## Features & AI Elements Patterns
 
-- **Natural Language Tab Control** — Open multiple tabs, run site-specific searches, close tabs by domain/title, close duplicates, pin, mute, reload, or switch tabs (supports English, Sinhala, and Sinhlish prompts).
-- **Smart Zen Folder Grouping** — Automatically groups tabs into Zen folders and integrates directly with **Zen Tab Group Colors** to apply folder colors and icons.
-- **Page & Folder Summarizer** — Extracts readable text from the active tab or multiple tabs inside a Zen folder (with 3-tier extraction: direct DOM, live remote frame script, and HTTP fetch fallback for sleeping tabs) and renders clean Markdown summaries with one-click copy.
-- **Multi-Provider Support** — Built-in presets for DeepSeek (`deepseek-chat`), OpenRouter, OpenAI, Gemini (OpenAI-compatible endpoint), local Ollama (free, no key required), or any custom OpenAI-compatible URL.
-- **Safe Execution** — Prompts for inline confirmation before closing multiple tabs (configurable threshold, default ≥ 3) or opening ≥ 8 tabs at once.
-- **Local-Only Credentials** — Your API key is stored only in Firefox `about:config` preferences (`extensions.zenaicommander.*`) and never written to the repository.
+- **shadcn/ui Design System** — Adaptive Zinc neutral dark & light tokens, crisp 1px hairlines, subtle focus rings, and Lucide stroke icons.
+- **Live SSE Streaming + Shimmer** — Responses stream token-by-token into a clean `Chat` / `Message Scroller` thread with animated shimmer states.
+- **Collapsible `Trace` (`Reasoning` & `Tool`)** — DeepSeek reasoning (`deepseek-reasoner` / R1) renders in an expandable **Reasoning** trace, and every browser tool call renders as a collapsible **Tool** trace with live spinner/status icons and expandable JSON Input/Output inspector.
+- **Clickable `Sources`** — When summarizing tabs or folders, read pages appear as clickable source pills that jump straight to that tab in Zen Browser.
+- **Inline `Model Selector` & `Context` Pill** — Switch providers/models directly inside the `Prompt Input` composer card and monitor estimated context window usage.
+- **Tool `Confirmation` Card** — Prompts Approve / Deny before closing multiple tabs (configurable threshold, default ≥ 3) or opening ≥ 8 tabs at once.
+- **Smart Browser & Folder Control** — Open/close/duplicate/pin/mute/switch tabs, group tabs into Zen folders with automatic **Zen Tab Group Colors** integration (color + icon), and extract text from active or sleeping tabs via 3-tier extraction.
+- **Local-Only Credentials** — API keys are stored strictly in Firefox `about:config` prefs (`extensions.zenaicommander.*`).
 
 ## Installation (Sine / Zen Browser)
 
-1. Load `/mnt/ssd/zen-ai-commander` as a local mod in **Sine** (or push to GitHub and install via your repo URL).
+1. Load `/mnt/ssd/zen-ai-commander` as a local mod in **Sine** (or push to GitHub and install via repo URL).
 2. Restart Zen Browser.
-3. Open the command bar via **`Alt + Shift + K`** or click the **sparkle icon** in the Zen sidebar/toolbar.
-4. Click the **Settings (gear)** icon, choose **DeepSeek** (or another provider), paste your API key, and click **Save Settings**.
+3. Press **`Alt + Shift + K`** or click the **sparkle icon** in the Zen sidebar/toolbar.
+4. Click the **Settings (gear)** icon (or the inline **Model Selector** inside the prompt bar), choose **DeepSeek** (or another provider), add your API key, and click **Save**.
 
 ## Example Commands
 
@@ -25,7 +27,6 @@ An AI-powered command palette mod for **Zen Browser** (Sine / Cosine) that lets 
 - `Me article eke Sinhala summary ekak denna`
 - `Summarize all tabs in the CyberZone folder`
 - `Close all duplicate tabs`
-- `Close all YouTube tabs`
 - `Group my coding tabs into a folder called Dev with blue color and code icon`
 - `Search YouTube for Zen Browser tips and React 19 tutorial in 2 tabs`
 
@@ -35,8 +36,7 @@ An AI-powered command palette mod for **Zen Browser** (Sine / Cosine) that lets 
 | :--- | :--- | :--- |
 | `extensions.zenaicommander.provider` | `deepseek` | Provider preset key |
 | `extensions.zenaicommander.baseUrl` | `https://api.deepseek.com/v1` | OpenAI-compatible API base URL |
-| `extensions.zenaicommander.model` | `deepseek-chat` | Model name |
-| `extensions.zenaicommander.apiKey` | *(empty)* | Your API key |
+| `extensions.zenaicommander.model` | `deepseek-chat` | Active model |
+| `extensions.zenaicommander.apiKey` | *(empty)* | Your API key (stored locally) |
 | `extensions.zenaicommander.shortcut` | `Alt+Shift+K` | Global toggle shortcut |
 | `extensions.zenaicommander.confirmThreshold` | `3` | Confirm before closing ≥ N tabs |
-# zen-ai-commander

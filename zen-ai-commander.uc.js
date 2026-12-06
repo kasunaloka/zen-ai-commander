@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name           Zen AI Commander
-// @description    AI command bar for Zen Browser (DeepSeek / OpenAI-compatible) to control tabs, group folders, and summarize pages.
+// @description    shadcn/ui AI Elements command palette for Zen Browser (DeepSeek / OpenAI-compatible) with streaming, tool traces, reasoning, sources, and tab control.
 // @include        main
 // ==/UserScript==
 
@@ -21,58 +21,70 @@
       label: "DeepSeek",
       baseUrl: "https://api.deepseek.com/v1",
       model: "deepseek-chat",
+      models: ["deepseek-chat", "deepseek-reasoner"],
+      contextWindow: 64000,
       needsKey: true
     },
     openrouter: {
       label: "OpenRouter",
       baseUrl: "https://openrouter.ai/api/v1",
       model: "deepseek/deepseek-chat",
+      models: ["deepseek/deepseek-chat", "deepseek/deepseek-r1", "openai/gpt-4o-mini"],
+      contextWindow: 128000,
       needsKey: true
     },
     openai: {
       label: "OpenAI",
       baseUrl: "https://api.openai.com/v1",
       model: "gpt-4o-mini",
+      models: ["gpt-4o-mini", "gpt-4.1-mini", "o4-mini"],
+      contextWindow: 128000,
       needsKey: true
     },
     gemini: {
-      label: "Gemini (OpenAI API)",
+      label: "Gemini",
       baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
       model: "gemini-2.5-flash",
+      models: ["gemini-2.5-flash", "gemini-2.5-pro"],
+      contextWindow: 1000000,
       needsKey: true
     },
     ollama: {
       label: "Ollama (Local)",
       baseUrl: "http://localhost:11434/v1",
       model: "qwen2.5:7b",
+      models: ["qwen2.5:7b", "llama3.1", "deepseek-r1:8b"],
+      contextWindow: 32000,
       needsKey: false
     },
     custom: {
-      label: "Custom OpenAI-Compatible",
+      label: "Custom",
       baseUrl: "",
       model: "",
+      models: [],
+      contextWindow: 64000,
       needsKey: true
     }
   };
 
-  const QUICK_PROMPTS = [
-    { label: "Summarize this tab", prompt: "Summarize the currently active tab in clean bullet points." },
-    { label: "Summarize folder", prompt: "Summarize all tabs inside the current folder and highlight key takeaways." },
-    { label: "Close duplicates", prompt: "Find and close duplicate open tabs." },
-    { label: "Auto-group tabs", prompt: "Group my ungrouped open tabs into clean Zen folders by topic with fitting colors and icons." }
+  const SUGGESTIONS = [
+    { icon: "file", label: "Summarize this tab", prompt: "Summarize the currently active tab in clear bullet points." },
+    { icon: "folder", label: "Summarize folder", prompt: "Summarize all tabs inside the current folder and highlight key takeaways." },
+    { icon: "layers", label: "Auto-group tabs", prompt: "Group my ungrouped open tabs into clean Zen folders by topic with fitting colors and icons." },
+    { icon: "trash", label: "Close duplicates", prompt: "Find and close duplicate open tabs." }
   ];
 
   const SYSTEM_PROMPT = [
-    "You are Zen AI Commander, an assistant embedded directly inside Zen Browser.",
-    "You can control browser tabs, organize tabs into Zen folders (with optional colors and icons), and read web pages or folders to summarize them.",
-    "Reply concisely in the same language/style the user writes in (English, Sinhala, or Sinhlish).",
+    "You are Zen AI Commander, an agent embedded inside Zen Browser.",
+    "You control browser tabs, organize tabs into Zen folders (with optional colors and icons), and read web pages or folders to summarize them.",
+    "Reply concisely in the same language/style the user uses (English, Sinhala, or Sinhlish).",
     "Rules:",
-    "1. For tab actions (opening, closing, switching, pinning, muting, grouping), ALWAYS use the provided tools instead of saying you cannot.",
-    "2. Before closing, switching, or grouping existing tabs, check the current tab list provided in context or call list_tabs if needed.",
-    "3. When the user asks to open multiple tabs (e.g., 'YouTube tabs 5k open karanna'), call open_tabs with url and count.",
-    "4. When the user asks for a summary of the current page or a specific tab/folder, call read_tab_content or read_folder_content first, then produce a crisp, well-structured Markdown summary with key points.",
-    "5. When grouping tabs with group_tabs, pick a short clear folder name, a tasteful hex color (like #A8BCFF, #FFB078, #8AEB82, #FF8989, #CC96FC, #80DDE2, #FFDC72), and a matching icon id from: folder, home, briefcase, code, chat, star, heart, gamepad, music, video, book, cart, globe, bolt, flame, shield, rocket, terminal, sparkles, bookmark.",
-    "6. Never fabricate page contents if reading failed — clearly explain what could not be read."
+    "1. For tab actions (opening, closing, switching, pinning, muting, grouping), ALWAYS call the provided tools.",
+    "2. Check the open tabs list in context before referencing tab indices.",
+    "3. When asked to open multiple tabs (e.g., 'YouTube tabs 5k open karanna'), call open_tabs with url and count.",
+    "4. When asked to summarize the active tab, a specific tab, or a folder, call read_tab_content or read_folder_content first, then write a crisp Markdown summary.",
+    "5. When grouping tabs with group_tabs, pick a short folder name, a hex color (#A8BCFF, #FFB078, #8AEB82, #FF8989, #CC96FC, #80DDE2, #FFDC72), and a matching icon id from: folder, home, briefcase, code, chat, star, heart, gamepad, music, video, book, cart, globe, bolt, flame, shield, rocket, terminal, sparkles, bookmark.",
+    "6. Never invent page contents if reading failed — state clearly what could not be read."
   ].join("\n");
 
   const TOOLS_SCHEMA = [
@@ -80,69 +92,36 @@
       type: "function",
       function: {
         name: "list_tabs",
-        description: "List all open tabs and existing Zen tab folders in the current browser window.",
-        parameters: {
-          type: "object",
-          properties: {},
-          additionalProperties: false
-        }
+        description: "List all open tabs and Zen tab folders in the current browser window.",
+        parameters: { type: "object", properties: {}, additionalProperties: false }
       }
     },
     {
       type: "function",
       function: {
         name: "open_tabs",
-        description: "Open one or more new tabs by URL, repeated URL count, or search queries. Optionally group the opened tabs into a Zen folder.",
+        description: "Open one or more tabs by URL, repeated URL count, or search queries. Optionally group them into a Zen folder.",
         parameters: {
           type: "object",
           properties: {
-            url: {
-              type: "string",
-              description: "A single URL to open (e.g. 'https://www.youtube.com'). Can be combined with count."
-            },
-            count: {
-              type: "integer",
-              minimum: 1,
-              maximum: 20,
-              description: "How many copies of `url` to open (default 1, max 20)."
-            },
-            urls: {
-              type: "array",
-              items: { type: "string" },
-              description: "List of distinct URLs to open."
-            },
+            url: { type: "string", description: "Single URL to open. Can combine with count." },
+            count: { type: "integer", minimum: 1, maximum: 20, description: "Copies of url to open (default 1, max 20)." },
+            urls: { type: "array", items: { type: "string" }, description: "Distinct URLs to open." },
             searchQueries: {
               type: "array",
-              description: "Search queries to open in new tabs.",
               items: {
                 type: "object",
                 properties: {
                   query: { type: "string" },
-                  site: {
-                    type: "string",
-                    enum: ["google", "youtube", "github", "wikipedia", "reddit"],
-                    description: "Target site to search (default: google)."
-                  }
+                  site: { type: "string", enum: ["google", "youtube", "github", "wikipedia", "reddit"] }
                 },
                 required: ["query"]
               }
             },
-            groupName: {
-              type: "string",
-              description: "Optional Zen folder name to place all newly opened tabs into."
-            },
-            groupColor: {
-              type: "string",
-              description: "Optional hex color (#RRGGBB) for the new folder."
-            },
-            groupIcon: {
-              type: "string",
-              description: "Optional icon id or single emoji for the new folder."
-            },
-            background: {
-              type: "boolean",
-              description: "If true, open tabs in the background without switching focus."
-            }
+            groupName: { type: "string" },
+            groupColor: { type: "string" },
+            groupIcon: { type: "string" },
+            background: { type: "boolean" }
           }
         }
       }
@@ -151,27 +130,14 @@
       type: "function",
       function: {
         name: "close_tabs",
-        description: "Close matching open tabs by index list, domain substring, title substring, or duplicate URLs.",
+        description: "Close matching tabs by index list, domain substring, title substring, or duplicate URLs.",
         parameters: {
           type: "object",
           properties: {
-            tabIndices: {
-              type: "array",
-              items: { type: "integer" },
-              description: "Exact tab indices from list_tabs to close."
-            },
-            domain: {
-              type: "string",
-              description: "Close tabs whose URL hostname/spec contains this string (e.g. 'youtube.com')."
-            },
-            titleIncludes: {
-              type: "string",
-              description: "Close tabs whose title contains this case-insensitive substring."
-            },
-            duplicates: {
-              type: "boolean",
-              description: "If true, close duplicate tabs with the same URL (keeping one copy)."
-            }
+            tabIndices: { type: "array", items: { type: "integer" } },
+            domain: { type: "string" },
+            titleIncludes: { type: "string" },
+            duplicates: { type: "boolean" }
           }
         }
       }
@@ -180,19 +146,12 @@
       type: "function",
       function: {
         name: "manage_tabs",
-        description: "Activate (switch to), pin, unpin, mute, unmute, reload, or duplicate tabs by index.",
+        description: "Activate, pin, unpin, mute, unmute, reload, or duplicate tabs by index.",
         parameters: {
           type: "object",
           properties: {
-            action: {
-              type: "string",
-              enum: ["activate", "pin", "unpin", "mute", "unmute", "reload", "duplicate"]
-            },
-            tabIndices: {
-              type: "array",
-              items: { type: "integer" },
-              description: "Target tab indices."
-            }
+            action: { type: "string", enum: ["activate", "pin", "unpin", "mute", "unmute", "reload", "duplicate"] },
+            tabIndices: { type: "array", items: { type: "integer" } }
           },
           required: ["action", "tabIndices"]
         }
@@ -202,27 +161,14 @@
       type: "function",
       function: {
         name: "group_tabs",
-        description: "Group existing open tabs into a new Zen folder and optionally apply a custom color and icon.",
+        description: "Group existing open tabs into a new Zen folder with optional color and icon.",
         parameters: {
           type: "object",
           properties: {
-            tabIndices: {
-              type: "array",
-              items: { type: "integer" },
-              description: "Tab indices to group together."
-            },
-            name: {
-              type: "string",
-              description: "Folder name."
-            },
-            color: {
-              type: "string",
-              description: "Optional hex color (#RRGGBB)."
-            },
-            icon: {
-              type: "string",
-              description: "Optional icon id or emoji."
-            }
+            tabIndices: { type: "array", items: { type: "integer" } },
+            name: { type: "string" },
+            color: { type: "string" },
+            icon: { type: "string" }
           },
           required: ["tabIndices", "name"]
         }
@@ -232,20 +178,12 @@
       type: "function",
       function: {
         name: "read_tab_content",
-        description: "Extract readable text from the active tab or a specific tab index so you can summarize or answer questions about it.",
+        description: "Extract readable text from the active tab or a specific tab index.",
         parameters: {
           type: "object",
           properties: {
-            tabIndex: {
-              type: "integer",
-              description: "Optional tab index. Omit to read the currently active tab."
-            },
-            maxChars: {
-              type: "integer",
-              minimum: 1000,
-              maximum: 24000,
-              description: "Maximum characters to return (default 14000)."
-            }
+            tabIndex: { type: "integer" },
+            maxChars: { type: "integer", minimum: 1000, maximum: 24000 }
           }
         }
       }
@@ -254,25 +192,97 @@
       type: "function",
       function: {
         name: "read_folder_content",
-        description: "Extract readable text from tabs inside a Zen folder so you can summarize or compare them.",
+        description: "Extract readable text from tabs inside a Zen folder.",
         parameters: {
           type: "object",
           properties: {
-            folderName: {
-              type: "string",
-              description: "Optional folder name (case-insensitive). Omit to use the active tab's folder."
-            },
-            maxTabs: {
-              type: "integer",
-              minimum: 1,
-              maximum: 8,
-              description: "Maximum number of tabs to read from the folder (default 5)."
-            }
+            folderName: { type: "string" },
+            maxTabs: { type: "integer", minimum: 1, maximum: 8 }
           }
         }
       }
     }
   ];
+
+  // ---------------- Lucide Icon Definitions ----------------
+
+  const ICONS = {
+    sparkle: [
+      ["path", { d: "M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" }],
+      ["path", { d: "M19 3l.8 2.2L22 6l-2.2.8L19 9l-.8-2.2L16 6l2.2-.8z" }]
+    ],
+    gear: [
+      ["circle", { cx: "12", cy: "12", r: "3" }],
+      ["path", { d: "M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" }]
+    ],
+    arrowUp: [
+      ["path", { d: "M12 19V5" }],
+      ["path", { d: "m5 12 7-7 7 7" }]
+    ],
+    stop: [
+      ["rect", { x: "6", y: "6", width: "12", height: "12", rx: "2", fill: "currentColor" }]
+    ],
+    trash: [
+      ["path", { d: "M3 6h18" }],
+      ["path", { d: "M8 6V4h8v2" }],
+      ["path", { d: "M6 6l1 14h10l1-14" }]
+    ],
+    close: [
+      ["path", { d: "M18 6L6 18" }],
+      ["path", { d: "M6 6l12 12" }]
+    ],
+    copy: [
+      ["rect", { x: "9", y: "9", width: "13", height: "13", rx: "2" }],
+      ["path", { d: "M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" }]
+    ],
+    check: [
+      ["path", { d: "M20 6 9 17l-5-5" }]
+    ],
+    chevron: [
+      ["path", { d: "m9 18 6-6-6-6" }]
+    ],
+    brain: [
+      ["path", { d: "M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z" }],
+      ["path", { d: "M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z" }]
+    ],
+    wrench: [
+      ["path", { d: "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" }]
+    ],
+    alert: [
+      ["path", { d: "M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" }],
+      ["path", { d: "M12 9v4" }],
+      ["path", { d: "M12 17h.01" }]
+    ],
+    globe: [
+      ["circle", { cx: "12", cy: "12", r: "9" }],
+      ["path", { d: "M3 12h18" }],
+      ["path", { d: "M12 3a13 13 0 0 1 0 18 13 13 0 0 1 0-18z" }]
+    ],
+    file: [
+      ["path", { d: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" }],
+      ["path", { d: "M14 2v6h6" }],
+      ["path", { d: "M8 13h8M8 17h6" }]
+    ],
+    folder: [
+      ["path", { d: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" }]
+    ],
+    layers: [
+      ["path", { d: "m12 2 9 5-9 5-9-5 9-5z" }],
+      ["path", { d: "m3 12 9 5 9-5" }],
+      ["path", { d: "m3 17 9 5 9-5" }]
+    ],
+    refresh: [
+      ["path", { d: "M21 12a9 9 0 1 1-2.64-6.36" }],
+      ["path", { d: "M21 3v6h-6" }]
+    ],
+    loader: [
+      ["path", { d: "M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" }]
+    ],
+    book: [
+      ["path", { d: "M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 0 4 22z" }],
+      ["path", { d: "M4 5.5V22" }]
+    ]
+  };
 
   // ---------------- Prefs / Settings ----------------
 
@@ -322,16 +332,18 @@
     return el;
   }
 
-  function makeSvg(shapes, size = 16) {
+  function icon(name, size = 14, className = "") {
+    const shapes = ICONS[name] || ICONS.sparkle;
     const svg = document.createElementNS(SVG_NS, "svg");
     svg.setAttribute("viewBox", "0 0 24 24");
     svg.setAttribute("width", String(size));
     svg.setAttribute("height", String(size));
     svg.setAttribute("fill", "none");
     svg.setAttribute("stroke", "currentColor");
-    svg.setAttribute("stroke-width", "2");
+    svg.setAttribute("stroke-width", "1.9");
     svg.setAttribute("stroke-linecap", "round");
     svg.setAttribute("stroke-linejoin", "round");
+    if (className) svg.setAttribute("class", className);
     for (const [tag, attrs] of shapes) {
       const node = document.createElementNS(SVG_NS, tag);
       for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
@@ -340,42 +352,19 @@
     return svg;
   }
 
-  const ICON_SPARKLE = [
-    ["path", { d: "M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" }],
-    ["path", { d: "M19 3l.8 2.2L22 6l-2.2.8L19 9l-.8-2.2L16 6l2.2-.8z" }]
-  ];
+  function copyToClipboard(text) {
+    try {
+      const clipboard = Cc["@mozilla.org/widget/clipboardhelper;1"].getService(Ci.nsIClipboardHelper);
+      clipboard.copyString(String(text || ""));
+      return true;
+    } catch {
+      navigator.clipboard?.writeText?.(String(text || ""));
+      return true;
+    }
+  }
 
-  const ICON_GEAR = [
-    ["circle", { cx: "12", cy: "12", r: "3" }],
-    ["path", { d: "M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" }]
-  ];
+  // ---------------- Safe Markdown + shadcn Code Block Renderer ----------------
 
-  const ICON_SEND = [
-    ["path", { d: "M22 2L11 13" }],
-    ["path", { d: "M22 2l-7 20-4-9-9-4 20-7z" }]
-  ];
-
-  const ICON_STOP = [
-    ["rect", { x: "6", y: "6", width: "12", height: "12", rx: "2", fill: "currentColor" }]
-  ];
-
-  const ICON_TRASH = [
-    ["path", { d: "M3 6h18" }],
-    ["path", { d: "M8 6V4h8v2" }],
-    ["path", { d: "M6 6l1 14h10l1-14" }]
-  ];
-
-  const ICON_CLOSE = [
-    ["path", { d: "M18 6L6 18" }],
-    ["path", { d: "M6 6l12 12" }]
-  ];
-
-  const ICON_COPY = [
-    ["rect", { x: "9", y: "9", width: "13", height: "13", rx: "2" }],
-    ["path", { d: "M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" }]
-  ];
-
-  // Safe Markdown renderer using pure DOM creation (no innerHTML).
   function appendInlineMarkdown(parent, text) {
     const regex = /(\*\*[^*]+\*\*|`[^`]+`)/g;
     let last = 0;
@@ -397,6 +386,28 @@
     }
   }
 
+  function createCodeBlock(codeText, lang = "") {
+    const wrap = make("div", { class: "zac-codeblock" });
+    const bar = make("div", { class: "zac-codeblock-header" });
+    bar.append(make("span", { class: "zac-codeblock-lang", text: lang || "code" }));
+
+    const copyBtn = make("button", { class: "zac-ghost-btn zac-codeblock-copy", type: "button", title: "Copy code" });
+    copyBtn.append(icon("copy", 12), make("span", { text: "Copy" }));
+    copyBtn.addEventListener("click", () => {
+      copyToClipboard(codeText);
+      copyBtn.replaceChildren(icon("check", 12), make("span", { text: "Copied" }));
+      setTimeout(() => {
+        copyBtn.replaceChildren(icon("copy", 12), make("span", { text: "Copy" }));
+      }, 1400);
+    });
+    bar.append(copyBtn);
+
+    const pre = make("pre", { class: "zac-codeblock-pre" });
+    pre.append(make("code", { text: codeText }));
+    wrap.append(bar, pre);
+    return wrap;
+  }
+
   function renderMarkdown(container, markdownText) {
     container.replaceChildren();
     const lines = String(markdownText || "").replace(/\r\n/g, "\n").split("\n");
@@ -405,8 +416,8 @@
     while (i < lines.length) {
       const line = lines[i];
 
-      // Fenced code block
       if (line.trim().startsWith("```")) {
+        const lang = line.trim().slice(3).trim();
         const codeLines = [];
         i++;
         while (i < lines.length && !lines[i].trim().startsWith("```")) {
@@ -414,9 +425,7 @@
           i++;
         }
         i++;
-        const pre = make("pre", { class: "zac-code-block" });
-        pre.append(make("code", { text: codeLines.join("\n") }));
-        container.append(pre);
+        container.append(createCodeBlock(codeLines.join("\n"), lang));
         continue;
       }
 
@@ -425,7 +434,6 @@
         continue;
       }
 
-      // Headings
       const headingMatch = line.match(/^(#{1,3})\s+(.+)$/);
       if (headingMatch) {
         const level = headingMatch[1].length;
@@ -436,7 +444,6 @@
         continue;
       }
 
-      // Unordered list
       if (/^\s*[-*•]\s+/.test(line)) {
         const ul = make("ul", { class: "zac-md-list" });
         while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
@@ -449,7 +456,6 @@
         continue;
       }
 
-      // Ordered list
       if (/^\s*\d+[.)]\s+/.test(line)) {
         const ol = make("ol", { class: "zac-md-list" });
         while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
@@ -462,7 +468,6 @@
         continue;
       }
 
-      // Paragraph
       const pLines = [];
       while (
         i < lines.length &&
@@ -494,16 +499,19 @@
   function buildSearchUrl(query, site = "google") {
     const q = encodeURIComponent(String(query || "").trim());
     switch (site) {
-      case "youtube":
-        return `https://www.youtube.com/results?search_query=${q}`;
-      case "github":
-        return `https://github.com/search?q=${q}`;
-      case "wikipedia":
-        return `https://en.wikipedia.org/w/index.php?search=${q}`;
-      case "reddit":
-        return `https://www.reddit.com/search/?q=${q}`;
-      default:
-        return `https://www.google.com/search?q=${q}`;
+      case "youtube": return `https://www.youtube.com/results?search_query=${q}`;
+      case "github": return `https://github.com/search?q=${q}`;
+      case "wikipedia": return `https://en.wikipedia.org/w/index.php?search=${q}`;
+      case "reddit": return `https://www.reddit.com/search/?q=${q}`;
+      default: return `https://www.google.com/search?q=${q}`;
+    }
+  }
+
+  function safeHostname(url) {
+    try {
+      return new URL(url).hostname.replace(/^www\./, "");
+    } catch {
+      return url || "";
     }
   }
 
@@ -560,12 +568,12 @@
     return tab;
   }
 
-  function applyZtgcStyle(folder, color, icon) {
+  function applyZtgcStyle(folder, color, iconVal) {
     if (!folder) return;
     const cleanColor = typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color.trim())
       ? color.trim().toUpperCase()
       : null;
-    const cleanIcon = typeof icon === "string" && icon.trim() ? icon.trim() : null;
+    const cleanIcon = typeof iconVal === "string" && iconVal.trim() ? iconVal.trim() : null;
     if (!cleanColor && !cleanIcon) return;
 
     try {
@@ -582,18 +590,15 @@
       };
       Services.prefs.setStringPref(ZTGC_PREF, JSON.stringify(map));
 
-      // Apply immediate visual styling in case zen-tab-group-colors isn't listening to pref changes live.
       if (cleanColor) {
         folder.style.setProperty("--zen-primary-color", cleanColor);
         folder.style.setProperty("--ztgc-folder-color", cleanColor);
         folder.setAttribute("ztgc-colored", "true");
       }
-    } catch {
-      // Ignore if preference write fails.
-    }
+    } catch {}
   }
 
-  function createZenFolderForTabs(tabs, name, color, icon) {
+  function createZenFolderForTabs(tabs, name, color, iconVal) {
     const validTabs = tabs.filter((t) => t && !t.closing);
     if (!validTabs.length) return null;
     let folder = null;
@@ -620,8 +625,7 @@
     }
 
     if (folder) {
-      // Give Zen a tick to mount folder label/id, then apply color/icon.
-      setTimeout(() => applyZtgcStyle(folder, color, icon), 80);
+      setTimeout(() => applyZtgcStyle(folder, color, iconVal), 80);
     }
     return folder;
   }
@@ -679,49 +683,34 @@
   }
 
   async function extractTabText(tab, maxChars = 14000) {
-    if (!tab || !tab.linkedBrowser) {
-      return { ok: false, error: "Tab is unavailable." };
-    }
+    if (!tab || !tab.linkedBrowser) return { ok: false, error: "Tab is unavailable." };
     const browser = tab.linkedBrowser;
     const url = browser.currentURI?.spec || "";
     const tabTitle = (tab.label || "").trim();
 
-    // Tier 1: Non-remote document (local/chrome/about pages)
     if (!browser.isRemoteBrowser && browser.contentDocument?.body) {
       const raw = (browser.contentDocument.body.innerText || "").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
       if (raw.length > 40) {
-        return {
-          ok: true,
-          title: browser.contentDocument.title || tabTitle,
-          url,
-          source: "direct-dom",
-          text: raw.slice(0, maxChars)
-        };
+        return { ok: true, title: browser.contentDocument.title || tabTitle, url, source: "direct-dom", text: raw.slice(0, maxChars) };
       }
     }
 
-    // Tier 2: Remote browser live DOM via frame script
     if (browser.messageManager && typeof browser.messageManager.loadFrameScript === "function") {
       const liveResult = await new Promise((resolve) => {
         const reqId = `zac_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
         let done = false;
         const mm = browser.messageManager;
-
         const finish = (val) => {
           if (done) return;
           done = true;
           clearTimeout(timer);
-          try {
-            mm.removeMessageListener("ZAC:PageText", onMsg);
-          } catch {}
+          try { mm.removeMessageListener("ZAC:PageText", onMsg); } catch {}
           resolve(val);
         };
-
         const onMsg = (msg) => {
           if (msg?.data?.reqId !== reqId) return;
           finish(msg.data);
         };
-
         const timer = setTimeout(() => finish({ ok: false, error: "Frame script timed out" }), 2500);
         try {
           mm.addMessageListener("ZAC:PageText", onMsg);
@@ -735,17 +724,10 @@
       });
 
       if (liveResult?.ok && liveResult.text && liveResult.text.length >= 60) {
-        return {
-          ok: true,
-          title: liveResult.title || tabTitle,
-          url,
-          source: "live-dom",
-          text: liveResult.text
-        };
+        return { ok: true, title: liveResult.title || tabTitle, url, source: "live-dom", text: liveResult.text };
       }
     }
 
-    // Tier 3: HTTP(S) fetch fallback (great for sleeping/unloaded tabs in folders)
     if (/^https?:\/\//i.test(url)) {
       try {
         const controller = new AbortController();
@@ -756,38 +738,49 @@
           const html = await res.text();
           const parsed = cleanHtmlToText(html, maxChars);
           if (parsed.text.length >= 40) {
-            return {
-              ok: true,
-              title: parsed.title || tabTitle,
-              url,
-              source: "http-fetch",
-              text: parsed.text
-            };
+            return { ok: true, title: parsed.title || tabTitle, url, source: "http-fetch", text: parsed.text };
           }
         }
-      } catch {
-        // Fall through to error return.
-      }
+      } catch {}
     }
 
     return {
       ok: false,
       title: tabTitle,
       url,
-      error: "Could not extract text from this tab (it may be an internal browser page, PDF, or still loading)."
+      error: "Could not extract text from this tab (it may be an internal page, PDF, or still loading)."
     };
   }
 
   // ---------------- Tool Execution Engine ----------------
 
-  async function executeTool(name, args = {}, { requestConfirm, logPill }) {
+  function describeToolRunning(name, args = {}) {
+    switch (name) {
+      case "list_tabs": return "Listing open tabs…";
+      case "open_tabs": {
+        const count = args.count || args.urls?.length || args.searchQueries?.length || 1;
+        return `Opening ${count} tab${count === 1 ? "" : "s"}…`;
+      }
+      case "close_tabs": return args.duplicates ? "Finding duplicate tabs…" : "Closing tabs…";
+      case "manage_tabs": return `Running ${args.action || "tab"} action…`;
+      case "group_tabs": return `Grouping tabs into "${args.name || "Folder"}"…`;
+      case "read_tab_content": return "Reading page content…";
+      case "read_folder_content": return `Reading folder "${args.folderName || "active"}"…`;
+      default: return `Running ${name}…`;
+    }
+  }
+
+  async function executeTool(name, args = {}, { requestConfirm, addSource }) {
     const config = getConfig();
     const tabs = Array.from(gBrowser.tabs || []);
 
     if (name === "list_tabs") {
       const snap = getTabsSnapshot();
-      logPill(`Inspected ${snap.tabs.length} tabs & ${snap.folders.length} folders`);
-      return snap;
+      return {
+        summary: `Listed ${snap.tabs.length} tabs & ${snap.folders.length} folders`,
+        status: "done",
+        payload: snap
+      };
     }
 
     if (name === "open_tabs") {
@@ -801,9 +794,7 @@
       if (args.url) {
         const norm = normalizeUrl(args.url);
         const count = Math.max(1, Math.min(20, Number(args.count) || 1));
-        if (norm) {
-          for (let i = 0; i < count; i++) toOpen.push(norm);
-        }
+        if (norm) for (let i = 0; i < count; i++) toOpen.push(norm);
       }
       if (Array.isArray(args.searchQueries)) {
         for (const sq of args.searchQueries) {
@@ -812,18 +803,18 @@
       }
 
       if (!toOpen.length) {
-        return { ok: false, error: "No valid URLs or search queries provided." };
+        return { summary: "No valid URLs provided", status: "error", payload: { ok: false, error: "No valid URLs provided." } };
       }
 
       const capped = toOpen.slice(0, 20);
       if (capped.length >= 8) {
         const approved = await requestConfirm(
-          `Open ${capped.length} new tabs?`,
-          capped.slice(0, 4).join("\n") + (capped.length > 4 ? `\n…and ${capped.length - 4} more` : "")
+          `Allow opening ${capped.length} new tabs?`,
+          capped.slice(0, 5).map((u) => `• ${u}`).join("\n") + (capped.length > 5 ? `\n…and ${capped.length - 5} more` : ""),
+          "Approve"
         );
         if (!approved) {
-          logPill("Cancelled opening tabs", "warn");
-          return { ok: false, cancelled: true, message: "User cancelled opening tabs." };
+          return { summary: "Cancelled opening tabs", status: "cancelled", payload: { ok: false, cancelled: true } };
         }
       }
 
@@ -840,16 +831,14 @@
         if (folder) groupedInto = args.groupName;
       }
 
-      logPill(
-        groupedInto
-          ? `Opened ${openedTabs.length} tab(s) in "${groupedInto}"`
-          : `Opened ${openedTabs.length} tab(s)`
-      );
+      const label = groupedInto
+        ? `Opened ${openedTabs.length} tab${openedTabs.length === 1 ? "" : "s"} in "${groupedInto}"`
+        : `Opened ${openedTabs.length} tab${openedTabs.length === 1 ? "" : "s"}`;
+
       return {
-        ok: true,
-        openedCount: openedTabs.length,
-        urls: capped,
-        groupedInto
+        summary: label,
+        status: "done",
+        payload: { ok: true, openedCount: openedTabs.length, urls: capped, groupedInto }
       };
     }
 
@@ -857,15 +846,12 @@
       const targets = new Set();
 
       if (Array.isArray(args.tabIndices)) {
-        for (const idx of args.tabIndices) {
-          if (tabs[idx]) targets.add(tabs[idx]);
-        }
+        for (const idx of args.tabIndices) if (tabs[idx]) targets.add(tabs[idx]);
       }
       if (args.domain) {
         const needle = String(args.domain).toLowerCase();
         for (const tab of tabs) {
-          const spec = (tab.linkedBrowser?.currentURI?.spec || "").toLowerCase();
-          if (spec.includes(needle)) targets.add(tab);
+          if ((tab.linkedBrowser?.currentURI?.spec || "").toLowerCase().includes(needle)) targets.add(tab);
         }
       }
       if (args.titleIncludes) {
@@ -876,7 +862,6 @@
       }
       if (args.duplicates) {
         const seen = new Map();
-        // Prefer keeping the active tab if it has duplicates.
         const ordered = [gBrowser.selectedTab, ...tabs.filter((t) => t !== gBrowser.selectedTab)].filter(Boolean);
         for (const tab of ordered) {
           const spec = tab.linkedBrowser?.currentURI?.spec || "";
@@ -888,32 +873,31 @@
 
       const targetList = Array.from(targets).filter((t) => !t.closing);
       if (!targetList.length) {
-        return { ok: true, closedCount: 0, message: "No matching tabs found to close." };
+        return { summary: "No matching tabs to close", status: "done", payload: { ok: true, closedCount: 0 } };
       }
 
-      // Avoid closing the very last tab in the window unexpectedly without confirmation.
       if (targetList.length >= config.confirmThreshold || targetList.length >= tabs.length) {
         const preview = targetList
           .slice(0, 5)
-          .map((t) => `• ${(t.label || t.linkedBrowser?.currentURI?.spec || "Untitled").slice(0, 56)}`)
+          .map((t) => `• ${(t.label || t.linkedBrowser?.currentURI?.spec || "Untitled").slice(0, 62)}`)
           .join("\n") + (targetList.length > 5 ? `\n…and ${targetList.length - 5} more` : "");
-        const approved = await requestConfirm(`Close ${targetList.length} tab(s)?`, preview);
+        const approved = await requestConfirm(`Close ${targetList.length} tab${targetList.length === 1 ? "" : "s"}?`, preview, "Close tabs", true);
         if (!approved) {
-          logPill("Cancelled closing tabs", "warn");
-          return { ok: false, cancelled: true, message: "User cancelled closing tabs." };
+          return { summary: "Denied closing tabs", status: "cancelled", payload: { ok: false, cancelled: true } };
         }
       }
 
       const closedTitles = [];
       for (const tab of targetList) {
         closedTitles.push(tab.label || "Untitled");
-        try {
-          gBrowser.removeTab(tab, { animate: true });
-        } catch {}
+        try { gBrowser.removeTab(tab, { animate: true }); } catch {}
       }
 
-      logPill(`Closed ${closedTitles.length} tab(s)`);
-      return { ok: true, closedCount: closedTitles.length, closedTitles };
+      return {
+        summary: `Closed ${closedTitles.length} tab${closedTitles.length === 1 ? "" : "s"}`,
+        status: "done",
+        payload: { ok: true, closedCount: closedTitles.length, closedTitles }
+      };
     }
 
     if (name === "manage_tabs") {
@@ -921,76 +905,61 @@
       const indices = Array.isArray(args.tabIndices) ? args.tabIndices : [];
       const targetTabs = indices.map((i) => tabs[i]).filter(Boolean);
       if (!targetTabs.length) {
-        return { ok: false, error: "No valid tab indices provided." };
+        return { summary: "No valid tabs matched", status: "error", payload: { ok: false, error: "No valid tab indices." } };
       }
 
       let affected = 0;
       for (const tab of targetTabs) {
         try {
-          if (action === "activate") {
-            gBrowser.selectedTab = tab;
-            affected++;
-            break;
-          } else if (action === "pin") {
-            if (!tab.pinned) gBrowser.pinTab(tab);
-            affected++;
-          } else if (action === "unpin") {
-            if (tab.pinned) gBrowser.unpinTab(tab);
-            affected++;
-          } else if (action === "mute") {
-            if (!tab.muted) tab.toggleMuteAudio();
-            affected++;
-          } else if (action === "unmute") {
-            if (tab.muted) tab.toggleMuteAudio();
-            affected++;
-          } else if (action === "reload") {
-            gBrowser.reloadTab(tab);
-            affected++;
-          } else if (action === "duplicate") {
-            gBrowser.duplicateTab(tab);
-            affected++;
-          }
+          if (action === "activate") { gBrowser.selectedTab = tab; affected++; break; }
+          if (action === "pin") { if (!tab.pinned) gBrowser.pinTab(tab); affected++; }
+          if (action === "unpin") { if (tab.pinned) gBrowser.unpinTab(tab); affected++; }
+          if (action === "mute") { if (!tab.muted) tab.toggleMuteAudio(); affected++; }
+          if (action === "unmute") { if (tab.muted) tab.toggleMuteAudio(); affected++; }
+          if (action === "reload") { gBrowser.reloadTab(tab); affected++; }
+          if (action === "duplicate") { gBrowser.duplicateTab(tab); affected++; }
         } catch {}
       }
 
-      logPill(`${action[0].toUpperCase() + action.slice(1)}d ${affected} tab(s)`);
-      return { ok: true, action, affected };
+      return {
+        summary: `${action[0].toUpperCase() + action.slice(1)}d ${affected} tab${affected === 1 ? "" : "s"}`,
+        status: "done",
+        payload: { ok: true, action, affected }
+      };
     }
 
     if (name === "group_tabs") {
       const indices = Array.isArray(args.tabIndices) ? args.tabIndices : [];
       const targetTabs = indices.map((i) => tabs[i]).filter((t) => t && !t.pinned);
       if (!targetTabs.length) {
-        return { ok: false, error: "No groupable (unpinned) tabs matched those indices." };
+        return { summary: "No groupable tabs matched", status: "error", payload: { ok: false, error: "No groupable tabs matched." } };
       }
-
       const folderName = (args.name || "AI Group").trim();
       const folder = createZenFolderForTabs(targetTabs, folderName, args.color, args.icon);
       if (!folder) {
-        return { ok: false, error: "Zen folder API is unavailable in this window." };
+        return { summary: "Zen folder API unavailable", status: "error", payload: { ok: false, error: "Zen folder API unavailable." } };
       }
-
-      logPill(`Grouped ${targetTabs.length} tab(s) → "${folderName}"`);
       return {
-        ok: true,
-        folderName,
-        tabCount: targetTabs.length,
-        color: args.color || null,
-        icon: args.icon || null
+        summary: `Grouped ${targetTabs.length} tabs → "${folderName}"`,
+        status: "done",
+        payload: { ok: true, folderName, tabCount: targetTabs.length, color: args.color || null, icon: args.icon || null }
       };
     }
 
     if (name === "read_tab_content") {
       const tab = Number.isInteger(args.tabIndex) ? tabs[args.tabIndex] : gBrowser.selectedTab;
-      if (!tab) return { ok: false, error: "Requested tab index does not exist." };
+      if (!tab) return { summary: "Tab not found", status: "error", payload: { ok: false, error: "Tab index not found." } };
       const maxChars = Math.max(1000, Math.min(24000, Number(args.maxChars) || 14000));
       const res = await extractTabText(tab, maxChars);
       if (res.ok) {
-        logPill(`Read "${(res.title || "tab").slice(0, 28)}" (${(res.text.length / 1000).toFixed(1)}k chars)`);
-      } else {
-        logPill(`Could not read tab`, "warn");
+        addSource({ title: res.title, url: res.url, tab });
+        return {
+          summary: `Read "${(res.title || "tab").slice(0, 34)}" (${(res.text.length / 1000).toFixed(1)}k chars)`,
+          status: "done",
+          payload: res
+        };
       }
-      return res;
+      return { summary: "Could not read tab content", status: "error", payload: res };
     }
 
     if (name === "read_folder_content") {
@@ -1006,10 +975,9 @@
 
       if (!targetFolder) {
         return {
-          ok: false,
-          error: args.folderName
-            ? `Folder "${args.folderName}" was not found.`
-            : "The active tab is not inside a Zen folder. Specify a folderName instead."
+          summary: "Folder not found",
+          status: "error",
+          payload: { ok: false, error: args.folderName ? `Folder "${args.folderName}" not found.` : "Active tab is not inside a Zen folder." }
         };
       }
 
@@ -1021,6 +989,7 @@
 
       for (const tab of slice) {
         const data = await extractTabText(tab, perTabChars);
+        if (data.ok) addSource({ title: data.title, url: data.url, tab });
         results.push({
           tabIndex: tabs.indexOf(tab),
           title: data.title || tab.label || "Untitled",
@@ -1032,33 +1001,30 @@
       }
 
       const folderLabel = getFolderLabel(targetFolder);
-      logPill(`Read ${results.filter((r) => r.ok).length}/${slice.length} tabs in "${folderLabel}"`);
+      const okCount = results.filter((r) => r.ok).length;
       return {
-        ok: true,
-        folderName: folderLabel,
-        totalTabsInFolder: folderTabs.length,
-        tabsRead: results
+        summary: `Read ${okCount}/${slice.length} tabs in "${folderLabel}"`,
+        status: okCount > 0 ? "done" : "error",
+        payload: { ok: true, folderName: folderLabel, totalTabsInFolder: folderTabs.length, tabsRead: results }
       };
     }
 
-    return { ok: false, error: `Unknown tool: ${name}` };
+    return { summary: `Unknown tool: ${name}`, status: "error", payload: { ok: false, error: `Unknown tool: ${name}` } };
   }
 
-  // ---------------- OpenAI-Compatible API Client (DeepSeek / etc.) ----------------
+  // ---------------- Streaming OpenAI-Compatible API Client ----------------
 
-  async function callChatCompletion(messages, config, signal) {
+  async function streamChatCompletion(messages, config, signal, callbacks = {}) {
     if (!config.baseUrl) {
-      throw new Error("API Base URL is empty. Open Settings (gear icon) to configure DeepSeek or another provider.");
+      throw new Error("API Base URL is empty. Open Settings to configure DeepSeek or another provider.");
     }
     if (config.preset.needsKey && !config.apiKey) {
-      throw new Error(`No API key set for ${config.preset.label}. Click the gear icon to add your API key.`);
+      throw new Error(`No API key configured for ${config.preset.label}. Click Settings to add your key.`);
     }
 
     const endpoint = `${config.baseUrl}/chat/completions`;
     const headers = { "Content-Type": "application/json" };
-    if (config.apiKey) {
-      headers.Authorization = `Bearer ${config.apiKey}`;
-    }
+    if (config.apiKey) headers.Authorization = `Bearer ${config.apiKey}`;
     if (config.providerKey === "openrouter") {
       headers["HTTP-Referer"] = "https://zen-browser.app";
       headers["X-Title"] = "Zen AI Commander";
@@ -1069,7 +1035,8 @@
       messages,
       tools: TOOLS_SCHEMA,
       tool_choice: "auto",
-      temperature: 0.3
+      temperature: 0.3,
+      stream: true
     };
 
     const res = await fetch(endpoint, {
@@ -1079,37 +1046,110 @@
       signal
     });
 
-    const rawText = await res.text();
-    let data;
-    try {
-      data = JSON.parse(rawText);
-    } catch {
-      throw new Error(`HTTP ${res.status}: ${rawText.slice(0, 220)}`);
-    }
+    const contentType = (res.headers.get("content-type") || "").toLowerCase();
 
     if (!res.ok) {
-      const msg = data?.error?.message || data?.message || rawText.slice(0, 220);
-      throw new Error(`API Error (${res.status}): ${msg}`);
+      const errText = await res.text();
+      let errMsg = errText.slice(0, 240);
+      try {
+        const parsed = JSON.parse(errText);
+        errMsg = parsed?.error?.message || parsed?.message || errMsg;
+      } catch {}
+      throw new Error(`API Error (${res.status}): ${errMsg}`);
     }
 
-    const choice = data?.choices?.[0];
-    if (!choice?.message) {
-      throw new Error("API returned an empty response.");
+    // Graceful fallback if endpoint returned standard JSON instead of SSE
+    if (!contentType.includes("text/event-stream") || !res.body) {
+      const data = await res.json();
+      const msg = data?.choices?.[0]?.message;
+      if (!msg) throw new Error("API returned an empty response.");
+      if (msg.reasoning_content) callbacks.onReasoning?.(msg.reasoning_content);
+      if (msg.content) callbacks.onContent?.(msg.content);
+      return {
+        role: "assistant",
+        content: msg.content || "",
+        reasoning_content: msg.reasoning_content || "",
+        tool_calls: Array.isArray(msg.tool_calls) ? msg.tool_calls : []
+      };
     }
-    return choice.message;
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let buffer = "";
+    let content = "";
+    let reasoning = "";
+    const toolMap = new Map();
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || "";
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line || !line.startsWith("data:")) continue;
+        const payload = line.slice(5).trim();
+        if (!payload || payload === "[DONE]") continue;
+
+        let chunk;
+        try {
+          chunk = JSON.parse(payload);
+        } catch {
+          continue;
+        }
+
+        const delta = chunk?.choices?.[0]?.delta;
+        if (!delta) continue;
+
+        if (typeof delta.reasoning_content === "string" && delta.reasoning_content) {
+          reasoning += delta.reasoning_content;
+          callbacks.onReasoning?.(reasoning);
+        }
+
+        if (typeof delta.content === "string" && delta.content) {
+          content += delta.content;
+          callbacks.onContent?.(content);
+        }
+
+        if (Array.isArray(delta.tool_calls)) {
+          for (const tc of delta.tool_calls) {
+            const idx = Number.isInteger(tc.index) ? tc.index : 0;
+            if (!toolMap.has(idx)) {
+              toolMap.set(idx, { id: tc.id || `call_${idx}`, type: "function", function: { name: "", arguments: "" } });
+            }
+            const entry = toolMap.get(idx);
+            if (tc.id) entry.id = tc.id;
+            if (tc.function?.name) entry.function.name += tc.function.name;
+            if (tc.function?.arguments) entry.function.arguments += tc.function.arguments;
+          }
+        }
+      }
+    }
+
+    const toolCalls = Array.from(toolMap.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([, v]) => v)
+      .filter((tc) => tc.function.name);
+
+    return {
+      role: "assistant",
+      content,
+      reasoning_content: reasoning,
+      tool_calls: toolCalls
+    };
   }
 
-  // ---------------- UI & Conversation State ----------------
+  // ---------------- shadcn/ui AI Elements UI Components ----------------
 
   let panel;
   let promptInput;
   let sendBtn;
-  let chatArea;
-  let quickRow;
-  let statusBar;
-  let confirmBox;
-  let confirmTitle;
-  let confirmDetails;
+  let chatScroller;
+  let emptyState;
+  let confirmSlot;
   let settingsDrawer;
   let providerSelect;
   let baseUrlInput;
@@ -1117,13 +1157,350 @@
   let apiKeyInput;
   let shortcutInput;
   let thresholdInput;
-  let modelBadge;
+  let modelSelectorBtn;
+  let modelPopover;
+  let contextBadge;
 
   let conversation = [];
   let isBusy = false;
   let activeAbort = null;
   let pendingConfirmResolver = null;
   let settingsOpen = false;
+  let modelMenuOpen = false;
+  let lastUserPrompt = "";
+
+  function estimateTokens(str) {
+    return Math.ceil(String(str || "").length / 4);
+  }
+
+  function updateContextIndicator() {
+    if (!contextBadge) return;
+    const cfg = getConfig();
+    const ctxWindow = cfg.preset.contextWindow || 64000;
+    const snap = getTabsSnapshot();
+    const historyChars = conversation.reduce((acc, m) => acc + String(m.content || "").length, 0);
+    const estTokens = estimateTokens(SYSTEM_PROMPT) + Math.min(snap.tabs.length, 40) * 28 + Math.ceil(historyChars / 4);
+    const pct = Math.min(100, Math.round((estTokens / ctxWindow) * 100));
+    const formatted = estTokens >= 1000 ? `${(estTokens / 1000).toFixed(1)}k` : String(estTokens);
+    contextBadge.textContent = `${formatted} ctx`;
+    contextBadge.title = `Estimated context: ~${estTokens.toLocaleString()} / ${ctxWindow.toLocaleString()} tokens (${pct}%) · ${snap.tabs.length} tabs in window`;
+  }
+
+  function updateModelSelectorUI() {
+    if (!modelSelectorBtn) return;
+    const cfg = getConfig();
+    const ready = !cfg.preset.needsKey || Boolean(cfg.apiKey);
+    modelSelectorBtn.replaceChildren(
+      make("span", { class: `zac-dot ${ready ? "zac-dot-ok" : "zac-dot-warn"}` }),
+      make("span", { class: "zac-model-name", text: cfg.model || cfg.preset.label }),
+      icon("chevron", 12, "zac-chevron-down")
+    );
+    modelSelectorBtn.title = ready
+      ? `${cfg.preset.label} · ${cfg.model}`
+      : `${cfg.preset.label} · API key required`;
+    updateContextIndicator();
+  }
+
+  function buildModelPopoverMenu() {
+    if (!modelPopover) return;
+    modelPopover.replaceChildren();
+    const cfg = getConfig();
+
+    for (const [key, info] of Object.entries(PROVIDERS)) {
+      if (key === "custom") continue;
+      const groupLabel = make("div", { class: "zac-menu-group", text: info.label });
+      modelPopover.append(groupLabel);
+      for (const m of info.models) {
+        const active = cfg.providerKey === key && cfg.model === m;
+        const item = make("button", { class: `zac-menu-item${active ? " active" : ""}`, type: "button" });
+        item.append(make("span", { text: m }));
+        if (active) item.append(icon("check", 12));
+        item.addEventListener("click", () => {
+          setStrPref("provider", key);
+          setStrPref("baseUrl", info.baseUrl);
+          setStrPref("model", m);
+          toggleModelMenu(false);
+          updateModelSelectorUI();
+          syncSettingsUI();
+          if (info.needsKey && !getConfig().apiKey) {
+            toggleSettings(true);
+          }
+        });
+        modelPopover.append(item);
+      }
+    }
+
+    const divider = make("div", { class: "zac-menu-sep" });
+    const openSet = make("button", { class: "zac-menu-item zac-menu-footer", type: "button" });
+    openSet.append(icon("gear", 12), make("span", { text: "Configure API Key & Base URL…" }));
+    openSet.addEventListener("click", () => {
+      toggleModelMenu(false);
+      toggleSettings(true);
+    });
+    modelPopover.append(divider, openSet);
+  }
+
+  function toggleModelMenu(force) {
+    modelMenuOpen = typeof force === "boolean" ? force : !modelMenuOpen;
+    if (modelMenuOpen) buildModelPopoverMenu();
+    modelPopover.style.display = modelMenuOpen ? "flex" : "none";
+  }
+
+  function setBusy(busy) {
+    isBusy = busy;
+    sendBtn.replaceChildren(icon(busy ? "stop" : "arrowUp", 15));
+    sendBtn.title = busy ? "Stop generating" : "Send message (Enter)";
+    sendBtn.classList.toggle("zac-send-stop", busy);
+    promptInput.disabled = busy;
+  }
+
+  function autoResizePrompt() {
+    promptInput.style.height = "auto";
+    promptInput.style.height = Math.min(120, Math.max(38, promptInput.scrollHeight)) + "px";
+  }
+
+  function scrollChatToBottom() {
+    requestAnimationFrame(() => {
+      if (chatScroller) chatScroller.scrollTop = chatScroller.scrollHeight;
+    });
+  }
+
+  // shadcn Pattern: Trace (shared collapsible primitive for Reasoning & Tool)
+  function createTraceElement({ iconName, label, status = "running", defaultOpen = false }) {
+    const root = make("div", { class: "zac-trace", "data-status": status, "data-open": defaultOpen ? "true" : "false" });
+    const trigger = make("button", { class: "zac-trace-trigger", type: "button" });
+    const iconSlot = make("span", { class: "zac-trace-icon" });
+    const labelEl = make("span", { class: "zac-trace-label", text: label });
+    const chevronEl = make("span", { class: "zac-trace-chevron" });
+    chevronEl.append(icon("chevron", 12));
+    trigger.append(iconSlot, labelEl, chevronEl);
+
+    const body = make("div", { class: "zac-trace-body" });
+    body.style.display = defaultOpen ? "block" : "none";
+
+    trigger.addEventListener("click", () => {
+      const next = root.dataset.open !== "true";
+      root.dataset.open = next ? "true" : "false";
+      body.style.display = next ? "block" : "none";
+    });
+
+    root.append(trigger, body);
+
+    const setStatus = (nextStatus, nextLabel) => {
+      root.dataset.status = nextStatus;
+      if (nextLabel) labelEl.textContent = nextLabel;
+      iconSlot.replaceChildren();
+      if (nextStatus === "running") {
+        iconSlot.append(icon("loader", 13, "zac-spin"));
+        labelEl.classList.add("zac-shimmer");
+      } else {
+        labelEl.classList.remove("zac-shimmer");
+        if (nextStatus === "done") iconSlot.append(icon(iconName || "check", 13));
+        else if (nextStatus === "cancelled") iconSlot.append(icon("alert", 13));
+        else if (nextStatus === "error") iconSlot.append(icon("close", 13));
+        else iconSlot.append(icon(iconName || "wrench", 13));
+      }
+    };
+
+    setStatus(status, label);
+
+    return { root, body, setStatus };
+  }
+
+  // shadcn Pattern: Message (User Turn)
+  function appendUserMessage(text) {
+    emptyState.style.display = "none";
+    const turn = make("div", { class: "zac-turn zac-turn-user" });
+    turn.append(make("div", { class: "zac-user-bubble", text }));
+    chatScroller.append(turn);
+    scrollChatToBottom();
+  }
+
+  // shadcn Pattern: Message (Assistant Turn with Reasoning, Tool Traces, Sources, Answer, Actions)
+  function createAssistantMessage() {
+    emptyState.style.display = "none";
+    const turn = make("div", { class: "zac-turn zac-turn-ai" });
+    const tracesWrap = make("div", { class: "zac-traces" });
+    const thinkingBanner = make("div", { class: "zac-thinking-line zac-shimmer", text: "Thinking…" });
+    const contentBox = make("div", { class: "zac-ai-content" });
+    const sourcesWrap = make("div", { class: "zac-sources" });
+    sourcesWrap.style.display = "none";
+    const actionsRow = make("div", { class: "zac-msg-actions" });
+    actionsRow.style.display = "none";
+
+    let rawAnswer = "";
+    let reasoningTrace = null;
+    let reasoningStart = 0;
+    const collectedSources = [];
+
+    const copyBtn = make("button", { class: "zac-ghost-btn", type: "button", title: "Copy response" });
+    copyBtn.append(icon("copy", 12), make("span", { text: "Copy" }));
+    copyBtn.addEventListener("click", () => {
+      if (!rawAnswer) return;
+      copyToClipboard(rawAnswer);
+      copyBtn.replaceChildren(icon("check", 12), make("span", { text: "Copied" }));
+      setTimeout(() => copyBtn.replaceChildren(icon("copy", 12), make("span", { text: "Copy" })), 1400);
+    });
+
+    const retryBtn = make("button", { class: "zac-ghost-btn", type: "button", title: "Regenerate" });
+    retryBtn.append(icon("refresh", 12), make("span", { text: "Retry" }));
+    retryBtn.addEventListener("click", () => {
+      if (!isBusy && lastUserPrompt) runUserPrompt(lastUserPrompt, true);
+    });
+
+    actionsRow.append(copyBtn, retryBtn);
+    turn.append(tracesWrap, thinkingBanner, contentBox, sourcesWrap, actionsRow);
+    chatScroller.append(turn);
+    scrollChatToBottom();
+
+    return {
+      updateReasoning(text) {
+        thinkingBanner.style.display = "none";
+        if (!reasoningTrace) {
+          reasoningStart = Date.now();
+          reasoningTrace = createTraceElement({ iconName: "brain", label: "Reasoning…", status: "running", defaultOpen: false });
+          tracesWrap.prepend(reasoningTrace.root);
+        }
+        reasoningTrace.body.replaceChildren(make("div", { class: "zac-reasoning-text", text }));
+        scrollChatToBottom();
+      },
+      finishReasoning() {
+        if (!reasoningTrace) return;
+        const secs = Math.max(0.1, (Date.now() - reasoningStart) / 1000).toFixed(1);
+        reasoningTrace.setStatus("done", `Thought for ${secs}s`);
+      },
+      addToolTrace(name, args) {
+        thinkingBanner.style.display = "none";
+        const trace = createTraceElement({
+          iconName: "wrench",
+          label: describeToolRunning(name, args),
+          status: "running",
+          defaultOpen: false
+        });
+        tracesWrap.append(trace.root);
+        scrollChatToBottom();
+
+        return {
+          complete(status, summary, payload) {
+            trace.setStatus(status, summary);
+            trace.body.replaceChildren();
+            const ioGrid = make("div", { class: "zac-tool-io" });
+            const inSec = make("div", { class: "zac-tool-io-sec" });
+            inSec.append(
+              make("div", { class: "zac-tool-io-label", text: `Input · ${name}` }),
+              make("pre", { class: "zac-tool-io-pre", text: JSON.stringify(args || {}, null, 2) })
+            );
+            const outSec = make("div", { class: "zac-tool-io-sec" });
+            // Keep large extracted page text compact inside trace inspector
+            const previewPayload = payload?.text
+              ? { ...payload, text: payload.text.slice(0, 320) + (payload.text.length > 320 ? "…" : "") }
+              : payload;
+            outSec.append(
+              make("div", { class: "zac-tool-io-label", text: "Output" }),
+              make("pre", { class: "zac-tool-io-pre", text: JSON.stringify(previewPayload ?? {}, null, 2) })
+            );
+            ioGrid.append(inSec, outSec);
+            trace.body.append(ioGrid);
+          }
+        };
+      },
+      addSource(src) {
+        if (!src?.url || collectedSources.some((s) => s.url === src.url)) return;
+        collectedSources.push(src);
+        sourcesWrap.style.display = "flex";
+        sourcesWrap.replaceChildren();
+
+        const header = make("div", { class: "zac-sources-header" });
+        header.append(icon("book", 12), make("span", { text: `Sources (${collectedSources.length})` }));
+
+        const list = make("div", { class: "zac-sources-list" });
+        for (const item of collectedSources) {
+          const pill = make("button", { class: "zac-source-pill", type: "button", title: item.url });
+          pill.append(
+            icon("globe", 11),
+            make("span", { class: "zac-source-title", text: (item.title || safeHostname(item.url)).slice(0, 34) }),
+            make("span", { class: "zac-source-host", text: safeHostname(item.url) })
+          );
+          pill.addEventListener("click", () => {
+            if (item.tab && !item.tab.closing) {
+              gBrowser.selectedTab = item.tab;
+            }
+          });
+          list.append(pill);
+        }
+        sourcesWrap.append(header, list);
+        scrollChatToBottom();
+      },
+      setContent(markdownText, streaming = false) {
+        thinkingBanner.style.display = "none";
+        rawAnswer = markdownText || "";
+        renderMarkdown(contentBox, rawAnswer);
+        actionsRow.style.display = !streaming && rawAnswer ? "flex" : "none";
+        scrollChatToBottom();
+      },
+      setError(errText) {
+        thinkingBanner.style.display = "none";
+        contentBox.classList.add("zac-ai-error");
+        contentBox.replaceChildren(make("p", { class: "zac-md-p", text: errText }));
+        actionsRow.style.display = "flex";
+        scrollChatToBottom();
+      },
+      clearThinking() {
+        thinkingBanner.style.display = "none";
+      }
+    };
+  }
+
+  // shadcn Pattern: Confirmation (Tool Approval Card)
+  function requestConfirm(title, details, approveText = "Approve", destructive = false) {
+    return new Promise((resolve) => {
+      pendingConfirmResolver = resolve;
+      confirmSlot.replaceChildren();
+
+      const card = make("div", { class: "zac-confirm-card" });
+      const head = make("div", { class: "zac-confirm-head" });
+      head.append(icon("alert", 14), make("span", { text: title }));
+
+      const body = make("pre", { class: "zac-confirm-body", text: details || "" });
+      const footer = make("div", { class: "zac-confirm-footer" });
+
+      const denyBtn = make("button", { class: "zac-btn zac-btn-outline", type: "button", text: "Deny" });
+      denyBtn.addEventListener("click", () => resolveConfirm(false));
+
+      const okBtn = make("button", {
+        class: `zac-btn ${destructive ? "zac-btn-destructive" : "zac-btn-primary"}`,
+        type: "button",
+        text: approveText
+      });
+      okBtn.addEventListener("click", () => resolveConfirm(true));
+
+      footer.append(denyBtn, okBtn);
+      card.append(head, body, footer);
+      confirmSlot.append(card);
+      confirmSlot.style.display = "block";
+      scrollChatToBottom();
+    });
+  }
+
+  function resolveConfirm(choice) {
+    confirmSlot.style.display = "none";
+    confirmSlot.replaceChildren();
+    if (pendingConfirmResolver) {
+      const fn = pendingConfirmResolver;
+      pendingConfirmResolver = null;
+      fn(choice);
+    }
+  }
+
+  function clearConversation() {
+    if (isBusy && activeAbort) activeAbort.abort();
+    resolveConfirm(false);
+    conversation = [];
+    lastUserPrompt = "";
+    chatScroller.replaceChildren();
+    emptyState.style.display = "flex";
+    updateContextIndicator();
+  }
 
   function buildContextSnapshotMessage() {
     const snap = getTabsSnapshot();
@@ -1144,203 +1521,112 @@
     ].join("\n");
   }
 
-  function setStatus(text, type = "idle") {
-    if (!statusBar) return;
-    statusBar.textContent = text;
-    statusBar.dataset.state = type;
-    statusBar.style.display = text ? "flex" : "none";
-  }
-
-  function updateModelBadge() {
-    if (!modelBadge) return;
-    const cfg = getConfig();
-    const ready = !cfg.preset.needsKey || Boolean(cfg.apiKey);
-    modelBadge.textContent = ready ? `${cfg.preset.label} · ${cfg.model}` : `${cfg.preset.label} · Key needed`;
-    modelBadge.classList.toggle("warn", !ready);
-  }
-
-  function setBusy(busy) {
-    isBusy = busy;
-    sendBtn.replaceChildren(makeSvg(busy ? ICON_STOP : ICON_SEND, 15));
-    sendBtn.title = busy ? "Stop" : "Send (Enter)";
-    sendBtn.classList.toggle("stop", busy);
-    promptInput.disabled = busy;
-  }
-
-  function scrollChatToBottom() {
-    requestAnimationFrame(() => {
-      if (chatArea) chatArea.scrollTop = chatArea.scrollHeight;
-    });
-  }
-
-  function appendUserBubble(text) {
-    quickRow.style.display = "none";
-    const row = make("div", { class: "zac-msg zac-msg-user" });
-    row.append(make("div", { class: "zac-bubble zac-bubble-user", text }));
-    chatArea.append(row);
-    scrollChatToBottom();
-  }
-
-  function createAssistantTurn() {
-    quickRow.style.display = "none";
-    const row = make("div", { class: "zac-msg zac-msg-ai" });
-    const pillsWrap = make("div", { class: "zac-tool-pills" });
-    const bubble = make("div", { class: "zac-bubble zac-bubble-ai" });
-    const actions = make("div", { class: "zac-bubble-actions" });
-    const copyBtn = make("button", { class: "zac-mini-btn", type: "button", title: "Copy response" });
-    copyBtn.append(makeSvg(ICON_COPY, 12), make("span", { text: "Copy" }));
-    let rawAnswer = "";
-
-    copyBtn.addEventListener("click", () => {
-      if (!rawAnswer) return;
-      try {
-        const clipboard = Cc["@mozilla.org/widget/clipboardhelper;1"].getService(Ci.nsIClipboardHelper);
-        clipboard.copyString(rawAnswer);
-        copyBtn.lastChild.textContent = "Copied!";
-        setTimeout(() => { copyBtn.lastChild.textContent = "Copy"; }, 1400);
-      } catch {
-        navigator.clipboard?.writeText?.(rawAnswer);
-      }
-    });
-    actions.append(copyBtn);
-    actions.style.display = "none";
-
-    row.append(pillsWrap, bubble, actions);
-    chatArea.append(row);
-    scrollChatToBottom();
-
-    return {
-      logPill(label, variant = "ok") {
-        const pill = make("span", { class: `zac-pill zac-pill-${variant}`, text: label });
-        pillsWrap.append(pill);
-        scrollChatToBottom();
-      },
-      setAnswer(markdownText) {
-        rawAnswer = markdownText || "";
-        renderMarkdown(bubble, rawAnswer);
-        actions.style.display = rawAnswer ? "flex" : "none";
-        scrollChatToBottom();
-      },
-      setError(errText) {
-        bubble.classList.add("zac-bubble-error");
-        bubble.textContent = errText;
-        scrollChatToBottom();
-      }
-    };
-  }
-
-  function requestConfirm(title, details) {
-    return new Promise((resolve) => {
-      pendingConfirmResolver = resolve;
-      confirmTitle.textContent = title;
-      confirmDetails.textContent = details || "";
-      confirmBox.style.display = "flex";
-      scrollChatToBottom();
-    });
-  }
-
-  function resolveConfirm(choice) {
-    confirmBox.style.display = "none";
-    if (pendingConfirmResolver) {
-      const fn = pendingConfirmResolver;
-      pendingConfirmResolver = null;
-      fn(choice);
-    }
-  }
-
-  function clearConversation() {
-    if (isBusy && activeAbort) activeAbort.abort();
-    resolveConfirm(false);
-    conversation = [];
-    chatArea.replaceChildren();
-    quickRow.style.display = "flex";
-    setStatus("");
-  }
-
-  async function runUserPrompt(text) {
+  async function runUserPrompt(text, isRetry = false) {
     const clean = String(text || "").trim();
     if (!clean || isBusy) return;
 
     const config = getConfig();
     if (config.preset.needsKey && !config.apiKey) {
       toggleSettings(true);
-      setStatus(`Add your ${config.preset.label} API key in Settings to get started.`, "error");
       return;
     }
 
-    promptInput.value = "";
-    appendUserBubble(clean);
-    const turn = createAssistantTurn();
-    conversation.push({ role: "user", content: clean });
-
-    // Keep rolling history bounded so requests stay fast & cheap.
-    if (conversation.length > 20) {
-      conversation = conversation.slice(-20);
+    lastUserPrompt = clean;
+    if (!isRetry) {
+      promptInput.value = "";
+      autoResizePrompt();
+      appendUserMessage(clean);
+      conversation.push({ role: "user", content: clean });
+    } else if (conversation.length && conversation[conversation.length - 1].role === "assistant") {
+      conversation.pop();
     }
 
+    if (conversation.length > 20) conversation = conversation.slice(-20);
+    updateContextIndicator();
+
+    const uiTurn = createAssistantMessage();
     activeAbort = new AbortController();
     setBusy(true);
-    setStatus(`Thinking with ${config.model}…`, "loading");
 
     try {
-      const contextMsg = { role: "system", content: buildContextSnapshotMessage() };
       const workingMessages = [
         { role: "system", content: SYSTEM_PROMPT },
-        contextMsg,
+        { role: "system", content: buildContextSnapshotMessage() },
         ...conversation
       ];
 
-      let finalAssistantText = "";
+      let finalText = "";
 
       for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-        const msg = await callChatCompletion(workingMessages, config, activeAbort.signal);
-        workingMessages.push(msg);
+        let renderScheduled = false;
+        let latestContent = "";
 
-        const toolCalls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
-        if (!toolCalls.length) {
-          finalAssistantText = (msg.content || "").trim() || "Done.";
+        const assistantMsg = await streamChatCompletion(workingMessages, config, activeAbort.signal, {
+          onReasoning(rText) {
+            uiTurn.updateReasoning(rText);
+          },
+          onContent(cText) {
+            latestContent = cText;
+            if (!renderScheduled) {
+              renderScheduled = true;
+              requestAnimationFrame(() => {
+                renderScheduled = false;
+                uiTurn.setContent(latestContent, true);
+              });
+            }
+          }
+        });
+
+        uiTurn.finishReasoning();
+
+        const cleanHistoryMsg = {
+          role: "assistant",
+          content: assistantMsg.content || null
+        };
+        if (assistantMsg.tool_calls?.length) {
+          cleanHistoryMsg.tool_calls = assistantMsg.tool_calls;
+        }
+        workingMessages.push(cleanHistoryMsg);
+
+        if (!assistantMsg.tool_calls?.length) {
+          finalText = (assistantMsg.content || "").trim() || "Done.";
           break;
         }
 
-        for (const call of toolCalls) {
+        for (const call of assistantMsg.tool_calls) {
           const fnName = call?.function?.name || "";
           let parsedArgs = {};
           try {
             parsedArgs = call?.function?.arguments ? JSON.parse(call.function.arguments) : {};
-          } catch {
-            parsedArgs = {};
-          }
+          } catch {}
 
-          setStatus(`Running ${fnName}…`, "loading");
+          const toolUi = uiTurn.addToolTrace(fnName, parsedArgs);
           const result = await executeTool(fnName, parsedArgs, {
             requestConfirm,
-            logPill: turn.logPill
+            addSource: uiTurn.addSource
           });
+
+          toolUi.complete(result.status, result.summary, result.payload);
 
           workingMessages.push({
             role: "tool",
             tool_call_id: call.id,
-            content: JSON.stringify(result)
+            content: JSON.stringify(result.payload)
           });
         }
-
-        setStatus(`Finishing response…`, "loading");
       }
 
-      if (!finalAssistantText) {
-        finalAssistantText = "Completed the requested browser actions.";
-      }
-
-      conversation.push({ role: "assistant", content: finalAssistantText });
-      turn.setAnswer(finalAssistantText);
-      setStatus("");
+      if (!finalText) finalText = "Completed the requested browser actions.";
+      conversation.push({ role: "assistant", content: finalText });
+      uiTurn.setContent(finalText, false);
+      updateContextIndicator();
     } catch (err) {
+      uiTurn.finishReasoning();
       if (err?.name === "AbortError") {
-        turn.setError("Stopped.");
-        setStatus("Request cancelled.", "warn");
+        uiTurn.clearThinking();
+        uiTurn.setContent("Generation stopped.", false);
       } else {
-        turn.setError(err?.message || String(err));
-        setStatus("Request failed.", "error");
+        uiTurn.setError(err?.message || String(err));
       }
     } finally {
       activeAbort = null;
@@ -1359,32 +1645,31 @@
     apiKeyInput.value = cfg.apiKey;
     shortcutInput.value = cfg.shortcut;
     thresholdInput.value = String(cfg.confirmThreshold);
-    updateModelBadge();
+    updateModelSelectorUI();
   }
 
   function toggleSettings(forceState) {
     settingsOpen = typeof forceState === "boolean" ? forceState : !settingsOpen;
     settingsDrawer.style.display = settingsOpen ? "flex" : "none";
-    if (settingsOpen) syncSettingsUI();
+    if (settingsOpen) {
+      toggleModelMenu(false);
+      syncSettingsUI();
+    }
   }
 
   function saveSettings() {
-    const providerKey = providerSelect.value;
-    setStrPref("provider", providerKey);
+    setStrPref("provider", providerSelect.value);
     setStrPref("baseUrl", baseUrlInput.value.trim());
     setStrPref("model", modelInput.value.trim());
     setStrPref("apiKey", apiKeyInput.value.trim());
     setStrPref("shortcut", shortcutInput.value.trim() || "Alt+Shift+K");
     setIntPref("confirmThreshold", Math.max(1, Number(thresholdInput.value) || 3));
-    updateModelBadge();
+    updateModelSelectorUI();
     toggleSettings(false);
-    setStatus("Settings saved.", "ok");
-    setTimeout(() => {
-      if (!isBusy) setStatus("");
-    }, 1800);
+    promptInput.focus();
   }
 
-  // ---------------- Build Floating Command Palette ----------------
+  // ---------------- Build Command Palette Panel ----------------
 
   function buildPanel() {
     panel = document.createXULElement("panel");
@@ -1395,30 +1680,28 @@
 
     const shell = make("div", { class: "zac-shell" });
 
-    // Top Header
+    // Header
     const header = make("div", { class: "zac-header" });
     const brand = make("div", { class: "zac-brand" });
-    const brandIcon = make("span", { class: "zac-brand-icon" });
-    brandIcon.append(makeSvg(ICON_SPARKLE, 15));
-    const brandTitle = make("span", { class: "zac-brand-title", text: "Zen AI Commander" });
-    modelBadge = make("span", { class: "zac-model-badge" });
-    brand.append(brandIcon, brandTitle, modelBadge);
+    const brandMark = make("span", { class: "zac-brand-mark" });
+    brandMark.append(icon("sparkle", 13));
+    brand.append(brandMark, make("span", { class: "zac-brand-title", text: "Zen AI" }));
 
-    const headerBtns = make("div", { class: "zac-header-btns" });
-    const clearBtn = make("button", { class: "zac-icon-btn", type: "button", title: "Clear chat" });
-    clearBtn.append(makeSvg(ICON_TRASH, 14));
+    const headerActions = make("div", { class: "zac-header-actions" });
+    const clearBtn = make("button", { class: "zac-icon-btn", type: "button", title: "New chat" });
+    clearBtn.append(icon("trash", 14));
     clearBtn.addEventListener("click", clearConversation);
 
-    const gearBtn = make("button", { class: "zac-icon-btn", type: "button", title: "AI Settings" });
-    gearBtn.append(makeSvg(ICON_GEAR, 14));
+    const gearBtn = make("button", { class: "zac-icon-btn", type: "button", title: "Settings" });
+    gearBtn.append(icon("gear", 14));
     gearBtn.addEventListener("click", () => toggleSettings());
 
     const closeBtn = make("button", { class: "zac-icon-btn", type: "button", title: "Close (Esc)" });
-    closeBtn.append(makeSvg(ICON_CLOSE, 14));
+    closeBtn.append(icon("close", 14));
     closeBtn.addEventListener("click", () => panel.hidePopup());
 
-    headerBtns.append(clearBtn, gearBtn, closeBtn);
-    header.append(brand, headerBtns);
+    headerActions.append(clearBtn, gearBtn, closeBtn);
+    header.append(brand, headerActions);
 
     // Settings Drawer
     settingsDrawer = make("div", { class: "zac-settings" });
@@ -1452,86 +1735,106 @@
     grid.append(
       makeField("Provider", providerSelect),
       makeField("Model", modelInput),
-      makeField("API Base URL", baseUrlInput),
-      makeField("API Key (stored locally)", apiKeyInput),
+      makeField("Base URL", baseUrlInput),
+      makeField("API Key (local pref)", apiKeyInput),
       makeField("Shortcut", shortcutInput),
       makeField("Confirm closing ≥ N tabs", thresholdInput)
     );
 
-    const settingsActions = make("div", { class: "zac-settings-actions" });
-    const cancelSetBtn = make("button", { class: "zac-btn", type: "button", text: "Cancel" });
-    cancelSetBtn.addEventListener("click", () => toggleSettings(false));
-    const saveSetBtn = make("button", { class: "zac-btn zac-btn-primary", type: "button", text: "Save Settings" });
-    saveSetBtn.addEventListener("click", saveSettings);
-    settingsActions.append(cancelSetBtn, saveSetBtn);
+    const setFooter = make("div", { class: "zac-settings-footer" });
+    const cancelBtn = make("button", { class: "zac-btn zac-btn-outline", type: "button", text: "Cancel" });
+    cancelBtn.addEventListener("click", () => toggleSettings(false));
+    const saveBtn = make("button", { class: "zac-btn zac-btn-primary", type: "button", text: "Save" });
+    saveBtn.addEventListener("click", saveSettings);
+    setFooter.append(cancelBtn, saveBtn);
+    settingsDrawer.append(grid, setFooter);
 
-    settingsDrawer.append(grid, settingsActions);
+    // Main Thread Viewport (Empty State + Message Scroller)
+    const bodyWrap = make("div", { class: "zac-body" });
 
-    // Quick Action Chips
-    quickRow = make("div", { class: "zac-quick-row" });
-    for (const item of QUICK_PROMPTS) {
-      const chip = make("button", { class: "zac-chip", type: "button", text: item.label });
+    emptyState = make("div", { class: "zac-empty" });
+    emptyState.append(
+      make("div", { class: "zac-empty-title", text: "What would you like to do?" }),
+      make("div", { class: "zac-empty-sub", text: "Control Zen tabs, organize folders, or summarize pages." })
+    );
+
+    const suggestionGrid = make("div", { class: "zac-suggestions" });
+    for (const item of SUGGESTIONS) {
+      const chip = make("button", { class: "zac-suggestion", type: "button" });
+      chip.append(icon(item.icon, 13), make("span", { text: item.label }));
       chip.addEventListener("click", () => runUserPrompt(item.prompt));
-      quickRow.append(chip);
+      suggestionGrid.append(chip);
     }
+    emptyState.append(suggestionGrid);
 
-    // Chat Area
-    chatArea = make("div", { class: "zac-chat" });
+    chatScroller = make("div", { class: "zac-scroller" });
+    confirmSlot = make("div", { class: "zac-confirm-slot" });
+    confirmSlot.style.display = "none";
 
-    // Inline Confirmation Box
-    confirmBox = make("div", { class: "zac-confirm" });
-    confirmBox.style.display = "none";
-    confirmTitle = make("div", { class: "zac-confirm-title" });
-    confirmDetails = make("pre", { class: "zac-confirm-details" });
-    const confirmBtns = make("div", { class: "zac-confirm-btns" });
-    const confirmNo = make("button", { class: "zac-btn", type: "button", text: "Cancel" });
-    confirmNo.addEventListener("click", () => resolveConfirm(false));
-    const confirmYes = make("button", { class: "zac-btn zac-btn-danger", type: "button", text: "Confirm" });
-    confirmYes.addEventListener("click", () => resolveConfirm(true));
-    confirmBtns.append(confirmNo, confirmYes);
-    confirmBox.append(confirmTitle, confirmDetails, confirmBtns);
+    bodyWrap.append(emptyState, chatScroller, confirmSlot);
 
-    // Status Bar
-    statusBar = make("div", { class: "zac-status" });
-    statusBar.style.display = "none";
+    // shadcn Pattern: Prompt Input Card (Textarea + Inline Model Selector + Context Pill + Send)
+    const composerWrap = make("div", { class: "zac-composer-wrap" });
+    const composer = make("div", { class: "zac-composer" });
 
-    // Prompt Input Row
-    const inputRow = make("div", { class: "zac-input-row" });
-    promptInput = make("input", {
-      class: "zac-prompt-input",
-      type: "text",
-      placeholder: "Ask AI: e.g. 'YouTube tabs 5k open karanna' or 'Summarize this page'…"
+    promptInput = make("textarea", {
+      class: "zac-textarea",
+      rows: "1",
+      placeholder: "Ask anything… e.g. 'YouTube tabs 5k open karanna' or 'Summarize this tab'"
     });
+    promptInput.addEventListener("input", autoResizePrompt);
     promptInput.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
         runUserPrompt(promptInput.value);
       } else if (e.key === "Escape") {
         e.preventDefault();
-        panel.hidePopup();
+        if (modelMenuOpen) toggleModelMenu(false);
+        else panel.hidePopup();
       }
     });
 
-    sendBtn = make("button", { class: "zac-send-btn", type: "button", title: "Send (Enter)" });
-    sendBtn.append(makeSvg(ICON_SEND, 15));
+    const composerBar = make("div", { class: "zac-composer-bar" });
+    const composerLeft = make("div", { class: "zac-composer-left" });
+
+    const modelSelectorWrap = make("div", { class: "zac-model-wrap" });
+    modelSelectorBtn = make("button", { class: "zac-model-trigger", type: "button" });
+    modelSelectorBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      toggleModelMenu();
+    });
+    modelPopover = make("div", { class: "zac-model-menu" });
+    modelPopover.style.display = "none";
+    modelSelectorWrap.append(modelSelectorBtn, modelPopover);
+
+    contextBadge = make("span", { class: "zac-context-pill" });
+    composerLeft.append(modelSelectorWrap, contextBadge);
+
+    sendBtn = make("button", { class: "zac-send-btn", type: "button", title: "Send message (Enter)" });
+    sendBtn.append(icon("arrowUp", 15));
     sendBtn.addEventListener("click", () => {
-      if (isBusy && activeAbort) {
-        activeAbort.abort();
-      } else {
-        runUserPrompt(promptInput.value);
-      }
+      if (isBusy && activeAbort) activeAbort.abort();
+      else runUserPrompt(promptInput.value);
     });
 
-    inputRow.append(promptInput, sendBtn);
-    shell.append(header, settingsDrawer, quickRow, chatArea, confirmBox, statusBar, inputRow);
+    composerBar.append(composerLeft, sendBtn);
+    composer.append(promptInput, composerBar);
+    composerWrap.append(composer);
+
+    shell.addEventListener("click", () => {
+      if (modelMenuOpen) toggleModelMenu(false);
+    });
+
+    shell.append(header, settingsDrawer, bodyWrap, composerWrap);
     panel.append(shell);
 
     panel.addEventListener("popupshown", () => {
-      updateModelBadge();
+      updateModelSelectorUI();
       promptInput.focus();
     });
 
     panel.addEventListener("popuphidden", () => {
+      toggleModelMenu(false);
       resolveConfirm(false);
     });
 
@@ -1546,9 +1849,9 @@
       return;
     }
 
-    const panelWidth = 580;
+    const panelWidth = 600;
     const x = Math.round(window.screenX + Math.max(20, (window.outerWidth - panelWidth) / 2));
-    const y = Math.round(window.screenY + Math.max(72, Math.min(130, window.outerHeight * 0.14)));
+    const y = Math.round(window.screenY + Math.max(68, Math.min(124, window.outerHeight * 0.13)));
     panel.openPopupAtScreen(x, y, false);
   }
 
@@ -1563,15 +1866,10 @@
 
     const key = parts[parts.length - 1];
     const mods = new Set(parts.slice(0, -1));
-    const needCtrl = mods.has("ctrl") || mods.has("control");
-    const needAlt = mods.has("alt");
-    const needShift = mods.has("shift");
-    const needMeta = mods.has("meta") || mods.has("cmd") || mods.has("super");
-
-    if (e.ctrlKey !== needCtrl) return false;
-    if (e.altKey !== needAlt) return false;
-    if (e.shiftKey !== needShift) return false;
-    if (e.metaKey !== needMeta) return false;
+    if (e.ctrlKey !== (mods.has("ctrl") || mods.has("control"))) return false;
+    if (e.altKey !== mods.has("alt")) return false;
+    if (e.shiftKey !== mods.has("shift")) return false;
+    if (e.metaKey !== (mods.has("meta") || mods.has("cmd") || mods.has("super"))) return false;
 
     const pressed = (e.key || "").toLowerCase();
     const codeKey = (e.code || "").toLowerCase().replace(/^key/, "");
@@ -1594,16 +1892,14 @@
     btn.className = "toolbarbutton-1 chromeclass-toolbar-additional zac-trigger-btn";
     btn.setAttribute("tooltiptext", `Zen AI Commander (${getConfig().shortcut})`);
     btn.setAttribute("aria-label", "Zen AI Commander");
-    btn.append(makeSvg(ICON_SPARKLE, 15));
+    btn.append(icon("sparkle", 15));
     btn.addEventListener("command", () => openCommander());
-
     target.append(btn);
   }
 
   function init() {
     window.addEventListener("keydown", (e) => {
-      const cfg = getConfig();
-      if (matchesShortcut(e, cfg.shortcut)) {
+      if (matchesShortcut(e, getConfig().shortcut)) {
         e.preventDefault();
         e.stopPropagation();
         openCommander();
@@ -1611,13 +1907,9 @@
     }, true);
 
     injectToolbarButton();
-    // Retry once after Zen finishes assembling sidebar chrome.
     setTimeout(injectToolbarButton, 1200);
   }
 
-  if (document.readyState === "complete") {
-    init();
-  } else {
-    window.addEventListener("load", init, { once: true });
-  }
+  if (document.readyState === "complete") init();
+  else window.addEventListener("load", init, { once: true });
 })();
