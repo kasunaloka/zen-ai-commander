@@ -7,6 +7,12 @@
 (() => {
   "use strict";
 
+  // Strict single-instance guard: tear down any prior hot-reloaded instance so only 1 UI ever exists.
+  if (typeof window.__zacCleanup === "function") {
+    try { window.__zacCleanup(); } catch {}
+  }
+  const instanceAbort = new AbortController();
+
   const HTML_NS = "http://www.w3.org/1999/xhtml";
   const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -2851,16 +2857,22 @@
   function clearConversation() {
     if (isBusy && activeAbort) activeAbort.abort();
     resolveConfirm(false);
+    closeMenu();
     conversation = [];
     attachedContexts = [];
     pendingUndoNotes = [];
     lastUserPrompt = "";
     lastUserAttachments = [];
     historyIndex = -1;
+    if (promptInput) {
+      promptInput.value = "";
+      autoResizePrompt();
+    }
     renderAttachmentChips();
     chatScroller?.replaceChildren();
     setViewMode("home");
     updateContextIndicator();
+    showToast("Started a new chat");
     promptInput?.focus();
   }
 
@@ -3198,6 +3210,12 @@
   // ---------------- Build Redesigned Panel ----------------
 
   function buildPanel() {
+    // Defensively purge any stale #zac-panel in the document before creating the single panel.
+    for (const stale of document.querySelectorAll(`#${PANEL_ID}`)) {
+      try { stale.hidePopup?.(); } catch {}
+      stale.remove?.();
+    }
+
     panel = document.createXULElement("panel");
     panel.id = PANEL_ID;
     panel.setAttribute("level", "top");
@@ -3225,8 +3243,8 @@
 
     const headerActions = make("div", { class: "zac-header-actions" });
 
-    const newChatBtn = make("button", { class: "zac-icon-btn", type: "button", title: "New chat (Ctrl+L)" });
-    newChatBtn.append(icon("refresh", 14));
+    const newChatBtn = make("button", { class: "zac-new-chat-btn", type: "button", title: "New chat (Ctrl+L)" });
+    newChatBtn.append(icon("plus", 13), make("span", { text: "New" }));
     newChatBtn.addEventListener("click", clearConversation);
 
     expandBtn = make("button", { class: "zac-icon-btn", type: "button", title: "Expand view" });
@@ -3884,7 +3902,7 @@
   }
 
   function openCommander() {
-    if (!panel) buildPanel();
+    if (!panel || !panel.isConnected) buildPanel();
     if (panel.state === "open") {
       panel.hidePopup();
       return;
@@ -3925,7 +3943,9 @@
   }
 
   function injectToolbarButton() {
-    if (document.getElementById(BUTTON_ID)) return;
+    const existing = document.getElementById(BUTTON_ID);
+    if (existing && existing.__zacOwner === instanceAbort) return;
+    if (existing) existing.remove?.();
 
     const target =
       document.getElementById("zen-sidebar-top-buttons") ||
@@ -3937,15 +3957,36 @@
 
     const btn = document.createXULElement("toolbarbutton");
     btn.id = BUTTON_ID;
+    btn.__zacOwner = instanceAbort;
     btn.className = "toolbarbutton-1 chromeclass-toolbar-additional zac-trigger-btn";
     btn.setAttribute("tooltiptext", `Zen AI Commander (${getConfig().shortcut})`);
     btn.setAttribute("aria-label", "Zen AI Commander");
     btn.append(icon("sparkle", 15));
-    btn.addEventListener("command", () => openCommander());
+    btn.addEventListener("command", () => openCommander(), { signal: instanceAbort.signal });
     target.append(btn);
   }
 
+  let injectRetryTimer = null;
+
+  window.__zacCleanup = () => {
+    try { activeAbort?.abort(); } catch {}
+    try { instanceAbort.abort(); } catch {}
+    if (injectRetryTimer) {
+      clearTimeout(injectRetryTimer);
+      injectRetryTimer = null;
+    }
+    for (const el of document.querySelectorAll(`#${PANEL_ID}`)) {
+      try { el.hidePopup?.(); } catch {}
+      try { el.remove?.(); } catch {}
+    }
+    for (const el of document.querySelectorAll(`#${BUTTON_ID}`)) {
+      try { el.remove?.(); } catch {}
+    }
+    panel = null;
+  };
+
   function init() {
+    if (instanceAbort.signal.aborted) return;
     migrateLegacyKey();
 
     window.addEventListener("keydown", (e) => {
@@ -3954,7 +3995,7 @@
         e.stopPropagation();
         openCommander();
       }
-    }, true);
+    }, { capture: true, signal: instanceAbort.signal });
 
     window.addEventListener("resize", () => {
       if (panel?.state !== "open") return;
@@ -3966,7 +4007,7 @@
         panelPos.offsetX = pos.x - window.screenX;
         panelPos.offsetY = pos.y - window.screenY;
       }
-    });
+    }, { signal: instanceAbort.signal });
 
     gBrowser.tabContainer?.addEventListener("TabSelect", () => {
       if (panel?.state === "open") {
@@ -3974,12 +4015,14 @@
         updateContextIndicator();
         if (viewMode === "home") refreshHomeContext();
       }
-    });
+    }, { signal: instanceAbort.signal });
 
     injectToolbarButton();
-    setTimeout(injectToolbarButton, 1200);
+    injectRetryTimer = setTimeout(() => {
+      if (!instanceAbort.signal.aborted) injectToolbarButton();
+    }, 1200);
   }
 
   if (document.readyState === "complete") init();
-  else window.addEventListener("load", init, { once: true });
+  else window.addEventListener("load", init, { once: true, signal: instanceAbort.signal });
 })();

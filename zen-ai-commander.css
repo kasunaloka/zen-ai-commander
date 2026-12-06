@@ -274,6 +274,34 @@
   flex-shrink: 0;
 }
 
+#zac-panel button.zac-new-chat-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--zac-border);
+  border-radius: 999px;
+  background: var(--zac-card-elev);
+  color: var(--zac-text-soft);
+  font-size: 0.86em;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+}
+
+#zac-panel button.zac-new-chat-btn:hover {
+  background: var(--zac-card-hover);
+  border-color: color-mix(in srgb, var(--zac-accent) 45%, var(--zac-border-strong));
+  color: var(--zac-text);
+}
+
+#zac-panel button.zac-new-chat-btn:active {
+  transform: scale(0.95);
+}
+
 #zac-panel button.zac-icon-btn {
   display: inline-flex;
   align-items: center;
