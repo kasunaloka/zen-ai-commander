@@ -2511,6 +2511,9 @@
         thinkingRow.style.display = "none";
         contentBox.classList.remove("zac-streaming");
         reasoningStep?.stopTimer();
+      },
+      clearStreaming() {
+        contentBox.classList.remove("zac-streaming");
       }
     };
   }
@@ -2670,23 +2673,37 @@
 
       for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
         let renderScheduled = false;
+        let roundDone = false;
+        let rafId = null;
         let latestContent = "";
 
-        const assistantMsg = await streamChatCompletion(workingMessages, config, activeAbort.signal, {
-          onReasoning(rText) {
-            uiTurn.updateReasoning(rText);
-          },
-          onContent(cText) {
-            latestContent = cText;
-            if (!renderScheduled) {
-              renderScheduled = true;
-              requestAnimationFrame(() => {
-                renderScheduled = false;
-                uiTurn.setContent(latestContent, true);
-              });
+        let assistantMsg;
+        try {
+          assistantMsg = await streamChatCompletion(workingMessages, config, activeAbort.signal, {
+            onReasoning(rText) {
+              if (!roundDone) uiTurn.updateReasoning(rText);
+            },
+            onContent(cText) {
+              latestContent = cText;
+              if (!renderScheduled && !roundDone) {
+                renderScheduled = true;
+                rafId = requestAnimationFrame(() => {
+                  renderScheduled = false;
+                  rafId = null;
+                  if (roundDone) return;
+                  uiTurn.setContent(latestContent, true);
+                });
+              }
             }
+          });
+        } finally {
+          roundDone = true;
+          if (rafId !== null && typeof cancelAnimationFrame === "function") {
+            cancelAnimationFrame(rafId);
+            rafId = null;
           }
-        });
+          uiTurn.clearStreaming();
+        }
 
         uiTurn.finishReasoning();
 
@@ -2741,6 +2758,7 @@
         uiTurn.setError(err?.message || String(err));
       }
     } finally {
+      uiTurn.clearStreaming();
       activeAbort = null;
       setBusy(false);
       promptInput?.focus();
