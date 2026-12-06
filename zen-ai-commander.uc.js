@@ -1332,9 +1332,36 @@
   `;
 
   let lastPageRefMap = new Map();
+  const approvedWebHosts = new Set();
 
   function isBlockedPageUrl(url) {
     return !url || /^(about|chrome|moz-extension|resource|file|view-source):/i.test(url);
+  }
+
+  async function ensureWebControlPermission(tab, actionDesc, requestConfirm, targetUrlOverride = null) {
+    const url = targetUrlOverride || tab?.linkedBrowser?.currentURI?.spec || "";
+    if (isBlockedPageUrl(url)) {
+      return { ok: false, error: `Website control is blocked on internal page (${url || "empty"}).` };
+    }
+    const host = safeHostname(url) || url.slice(0, 48);
+    if (approvedWebHosts.has(host)) return { ok: true, host };
+
+    if (isMinimized || panel?.state !== "open") restoreFromFab();
+    const choice = await requestConfirm(
+      `Allow Website Control on ${host}?`,
+      `Page: ${tab?.label || host}\nURL: ${url}\nRequested action: ${actionDesc}\n\nSafety: Passwords & payment fields are always blocked. Risky clicks (delete/pay/publish) always ask again.`,
+      `Allow ${host} (Session)`,
+      false,
+      { label: "Allow Once", value: "once" }
+    );
+    if (choice === true) {
+      approvedWebHosts.add(host);
+      return { ok: true, host };
+    }
+    if (choice === "once") {
+      return { ok: true, host };
+    }
+    return { ok: false, cancelled: true, error: `User denied website control permission on ${host}.` };
   }
 
   function runPageAgent(tab, payload) {
@@ -1902,6 +1929,16 @@
       }
       const tab = Number.isInteger(args.tabIndex) ? tabs[args.tabIndex] : gBrowser.selectedTab;
       if (!tab) return { summary: "Tab not found", status: "error", payload: { ok: false, error: "Tab index not found." } };
+      const perm = await ensureWebControlPermission(tab, "Inspect interactive elements on this page", requestConfirm);
+      if (!perm.ok) {
+        return {
+          summary: perm.cancelled ? "Permission denied" : "Blocked page",
+          status: perm.cancelled ? "cancelled" : "error",
+          payload: perm
+        };
+      }
+      if (panel?.state === "open") minimizeToFab("Inspecting page…");
+      else setFabStatus("Inspecting page…");
       if (tab !== gBrowser.selectedTab) gBrowser.selectedTab = tab;
       const res = await runPageAgent(tab, {
         mode: "inspect",
@@ -1923,7 +1960,6 @@
       }
       const tab = Number.isInteger(args.tabIndex) ? tabs[args.tabIndex] : gBrowser.selectedTab;
       if (!tab) return { summary: "Tab not found", status: "error", payload: { ok: false, error: "Tab index not found." } };
-      if (tab !== gBrowser.selectedTab) gBrowser.selectedTab = tab;
 
       const action = args.action;
       if (action === "wait") {
@@ -1937,6 +1973,13 @@
         if (!norm || isBlockedPageUrl(norm)) {
           return { summary: "Invalid or blocked URL", status: "error", payload: { ok: false, error: "Invalid or blocked URL." } };
         }
+        const perm = await ensureWebControlPermission(tab, `Navigate tab to ${norm}`, requestConfirm, norm);
+        if (!perm.ok) {
+          return { summary: perm.cancelled ? "Navigation denied" : "Blocked URL", status: perm.cancelled ? "cancelled" : "error", payload: perm };
+        }
+        if (panel?.state === "open") minimizeToFab(`Navigating to ${safeHostname(norm) || "page"}…`);
+        else setFabStatus(`Navigating to ${safeHostname(norm) || "page"}…`);
+        if (tab !== gBrowser.selectedTab) gBrowser.selectedTab = tab;
         try {
           if (typeof openTrustedLinkIn === "function") openTrustedLinkIn(norm, "current");
           else if (typeof gBrowser.loadURI === "function") gBrowser.loadURI(Services.io.newURI(norm), { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() });
@@ -1948,11 +1991,29 @@
         return { summary: `Navigated to ${safeHostname(norm) || norm}`, status: "done", payload: { ok: true, action: "navigate", url: norm } };
       }
 
+      const known = args.ref ? lastPageRefMap.get(args.ref) : null;
+      const targetLabel = known?.label || args.ref || "element";
+      const actionDesc = action === "click"
+        ? `Click "${targetLabel}"`
+        : action === "type"
+          ? `Type "${String(args.text || "").slice(0, 40)}" into "${targetLabel}"`
+          : action === "scroll"
+            ? `Scroll ${args.direction || "down"}`
+            : `Press key "${args.key || "Enter"}"`;
+
+      const perm = await ensureWebControlPermission(tab, actionDesc, requestConfirm);
+      if (!perm.ok) {
+        return {
+          summary: perm.cancelled ? "Permission denied" : "Blocked page",
+          status: perm.cancelled ? "cancelled" : "error",
+          payload: perm
+        };
+      }
+
       if (action === "click" && args.ref) {
-        const known = lastPageRefMap.get(args.ref);
         const label = known?.label || "";
         if (label && RISKY_CLICK_RE.test(label)) {
-          if (isMinimized) restoreFromFab();
+          if (isMinimized || panel?.state !== "open") restoreFromFab();
           const approved = await requestConfirm(
             `Allow clicking "${label}"?`,
             `Page: ${tab.label || "Active tab"}\nAction: click [${args.ref}] "${label}"`,
@@ -1964,6 +2025,10 @@
           }
         }
       }
+
+      if (panel?.state === "open") minimizeToFab(actionDesc);
+      else setFabStatus(actionDesc);
+      if (tab !== gBrowser.selectedTab) gBrowser.selectedTab = tab;
 
       const res = await runPageAgent(tab, {
         mode: "act",
@@ -3306,7 +3371,7 @@
 
   // ---------------- Inline Tool Confirmation Banner ----------------
 
-  function requestConfirm(title, details, approveText = "Approve", destructive = false) {
+  function requestConfirm(title, details, approveText = "Approve", destructive = false, secondaryApprove = null) {
     return new Promise((resolve) => {
       pendingConfirmResolver = resolve;
       confirmSlot.replaceChildren();
@@ -3320,6 +3385,13 @@
 
       const denyBtn = make("button", { class: "zac-btn zac-btn-outline", type: "button", text: "Deny (Esc)" });
       denyBtn.addEventListener("click", () => resolveConfirm(false));
+      footer.append(denyBtn);
+
+      if (secondaryApprove?.label) {
+        const secBtn = make("button", { class: "zac-btn zac-btn-outline", type: "button", text: secondaryApprove.label });
+        secBtn.addEventListener("click", () => resolveConfirm(secondaryApprove.value ?? "once"));
+        footer.append(secBtn);
+      }
 
       const okBtn = make("button", {
         class: `zac-btn ${destructive ? "zac-btn-destructive" : "zac-btn-primary"}`,
@@ -3328,7 +3400,7 @@
       });
       okBtn.addEventListener("click", () => resolveConfirm(true));
 
-      footer.append(denyBtn, okBtn);
+      footer.append(okBtn);
       card.append(head, body, footer);
       confirmSlot.append(card);
       confirmSlot.style.display = "block";
@@ -3358,6 +3430,7 @@
     conversation = [];
     attachedContexts = [];
     pendingUndoNotes = [];
+    approvedWebHosts.clear();
     lastUserPrompt = "";
     lastUserAttachments = [];
     historyIndex = -1;
@@ -3522,12 +3595,7 @@
           } catch {}
 
           const stepDesc = describeToolRunning(fnName, parsedArgs);
-          if (fnName === "inspect_page" || fnName === "page_action") {
-            if (panel?.state === "open") minimizeToFab(stepDesc);
-            else setFabStatus(stepDesc);
-          } else if (isMinimized) {
-            setFabStatus(stepDesc);
-          }
+          if (isMinimized) setFabStatus(stepDesc);
 
           const toolUi = uiTurn.addToolTrace(fnName, parsedArgs);
           const result = await executeTool(fnName, parsedArgs, {
@@ -4516,6 +4584,7 @@
     for (const el of document.querySelectorAll(`#${FAB_ID}`)) {
       try { el.remove?.(); } catch {}
     }
+    approvedWebHosts.clear();
     panel = null;
     fabWrap = null;
   };
