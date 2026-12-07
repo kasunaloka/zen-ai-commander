@@ -2684,3 +2684,78 @@
 #zac-panel .zac-site-blocked svg {
   color: #f87171;
 }
+
+/* ---------------- Saved Threads, Quick Actions Grid & Done Badge ---------------- */
+
+#zac-panel .zac-recent-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#zac-panel .zac-recent-row .zac-recent-thread {
+  flex: 1;
+  min-width: 0;
+}
+
+#zac-panel .zac-recent-meta {
+  font-size: 0.78em;
+  color: var(--zac-muted-2);
+  flex-shrink: 0;
+}
+
+#zac-panel button.zac-recent-del {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--zac-muted-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+#zac-panel button.zac-recent-del:hover {
+  background: color-mix(in srgb, #f87171 14%, transparent);
+  color: #f87171;
+}
+
+#zac-panel .zac-qa-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+#zac-panel .zac-qa-select {
+  height: 32px;
+  font-size: 0.88em;
+}
+
+#zac-fab.zac-fab-done .zac-sc-card {
+  border-color: color-mix(in srgb, var(--zac-accent, #8b7cff) 72%, var(--zac-border-strong, rgba(255, 255, 255, 0.18)));
+}
+
+#zac-fab.zac-fab-done .zac-sc-bar-label {
+  color: var(--zac-accent, #8b7cff);
+  font-weight: 600;
+}
+
+#zac-fab.zac-fab-done .zac-sc-brand::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--zac-accent, #8b7cff);
+  box-shadow: 0 0 0 2px var(--zac-card, #18181b);
+}
+
+#zac-fab .zac-sc-brand {
+  position: relative;
+}

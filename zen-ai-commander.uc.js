@@ -129,6 +129,12 @@
     manage_tabs: "wrench",
     group_tabs: "layers",
     split_tabs: "columns",
+    manage_workspaces: "layers",
+    search_history: "history",
+    search_bookmarks: "bookmark",
+    find_in_page: "search",
+    export_or_copy: "copy",
+    list_downloads: "download",
     read_tab_content: "file",
     read_folder_content: "folder",
     inspect_page: "globe",
@@ -140,10 +146,10 @@
 
   const SYSTEM_PROMPT = [
     "You are Zen AI Commander, an agent embedded inside Zen Browser.",
-    "You control browser tabs, organize tabs into Zen folders (with optional colors and icons), and read web pages or folders to summarize them.",
+    "You control browser tabs, Zen workspaces, Zen folders (with optional colors and icons), browser history/bookmarks/downloads, and read or interact with web pages.",
     "Reply concisely in the same language/style the user uses (English, Sinhala, or Sinhlish).",
     "Rules:",
-    "1. For tab actions (opening, closing, switching, pinning, muting, sleeping/unloading, split view, grouping), ALWAYS call the provided tools.",
+    "1. For tab actions (opening, closing, switching, pinning, muting, sleeping/unloading, split view, grouping, workspaces), ALWAYS call the provided tools.",
     "2. Check the open tabs list in context before referencing tab indices.",
     "3. When asked to open multiple tabs (e.g., 'YouTube tabs 5k open karanna'), call open_tabs with url and count.",
     "4. When asked to summarize the active tab, a specific tab, or a folder, call read_tab_content or read_folder_content first, then write a crisp Markdown summary.",
@@ -151,8 +157,9 @@
     "6. Never invent page contents if reading failed — state clearly what could not be read.",
     "7. If the user message has an [Attached context] block, those tabs/folders are the target of the request. Read them with tools when you need their content.",
     "8. A [Note] at the start of a user message describes actions the user undid manually; trust the fresh browser context over earlier tool results.",
-    "9. For Website Control tasks (clicking buttons, filling forms, dropdowns, hovering menus, creating YouTube playlists, searching inside a site), ALWAYS call inspect_page first to get [eN] element refs, then use page_action or batch_page_actions (preferred for multi-step sequences like type -> press_key -> wait_for to save turns). Supported actions: click, click_at(x,y), hover, type(clear/append), select_option, check, press_key, scroll, wait, wait_for, navigate, back, forward, reload. Use extract_page_data for tables, links, headings, images, or highlighted selection text. Never invent eN refs.",
-    "10. If capture_tab is available (vision-capable model), use it when DOM labels are unclear, icon-only, or canvas-based. By default capture_tab overlays numbered e1, e2... Set-of-Mark badges on visible elements so you can read the badge and click its ref directly."
+    "9. For Website Control tasks (clicking buttons, filling forms, dropdowns, hovering menus, creating YouTube playlists, searching inside a site), ALWAYS call inspect_page first to get [eN] element refs, then use page_action or batch_page_actions (preferred for multi-step sequences like type -> press_key -> wait_for to save turns). Supported actions: click, click_at(x,y), hover, type(clear/append), select_option, check, press_key, scroll, wait, wait_for, navigate, back, forward, reload. Use extract_page_data for tables, links, headings, images, or highlighted selection text, or find_in_page to locate exact text inside a tab. Never invent eN refs.",
+    "10. If capture_tab is available (vision-capable model), use it when DOM labels are unclear, icon-only, or canvas-based. By default capture_tab overlays numbered e1, e2... Set-of-Mark badges on visible elements so you can read the badge and click its ref directly.",
+    "11. Use manage_workspaces to list/switch Zen workspaces or move tabs between workspaces. Use search_history, search_bookmarks, and list_downloads for browser memory tasks. Use export_or_copy when the user asks to copy results to the clipboard or save as a Markdown/CSV/JSON file."
   ].join("\n");
 
   const TOOLS_SCHEMA = [
@@ -285,6 +292,99 @@
           properties: {
             folderName: { type: "string" },
             maxTabs: { type: "integer", minimum: 1, maximum: 8 }
+          }
+        }
+      }
+    },
+    {
+      type: "function",
+      function: {
+        name: "manage_workspaces",
+        description: "List Zen Workspaces, switch to a workspace by name/id, or move tabs between Zen Workspaces.",
+        parameters: {
+          type: "object",
+          properties: {
+            action: { type: "string", enum: ["list", "switch", "move_tab"] },
+            workspaceName: { type: "string", description: "Workspace name (case-insensitive substring match)." },
+            workspaceId: { type: "string", description: "Exact workspace UUID." },
+            tabIndices: { type: "array", items: { type: "integer" }, description: "Tabs to move (for move_tab; defaults to active tab)." }
+          },
+          required: ["action"]
+        }
+      }
+    },
+    {
+      type: "function",
+      function: {
+        name: "search_history",
+        description: "Search browser browsing history by keyword or recent timeframe.",
+        parameters: {
+          type: "object",
+          properties: {
+            query: { type: "string", description: "Keyword to match against page title or URL (optional if hoursAgo is set)." },
+            hoursAgo: { type: "number", minimum: 0.1, maximum: 720, description: "Only return visits within the last N hours." },
+            limit: { type: "integer", minimum: 1, maximum: 40 }
+          }
+        }
+      }
+    },
+    {
+      type: "function",
+      function: {
+        name: "search_bookmarks",
+        description: "Search saved browser bookmarks by keyword.",
+        parameters: {
+          type: "object",
+          properties: {
+            query: { type: "string", description: "Keyword to search in bookmark titles or URLs." },
+            limit: { type: "integer", minimum: 1, maximum: 50 }
+          },
+          required: ["query"]
+        }
+      }
+    },
+    {
+      type: "function",
+      function: {
+        name: "find_in_page",
+        description: "Search for exact text inside a tab, count matches, return surrounding context snippets, and scroll/highlight a match.",
+        parameters: {
+          type: "object",
+          properties: {
+            query: { type: "string", description: "Text to find inside the page." },
+            tabIndex: { type: "integer", description: "Tab index (defaults to active tab)." },
+            highlightIndex: { type: "integer", minimum: 0, description: "0-based match index to scroll into view and highlight." },
+            maxMatches: { type: "integer", minimum: 1, maximum: 40 }
+          },
+          required: ["query"]
+        }
+      }
+    },
+    {
+      type: "function",
+      function: {
+        name: "export_or_copy",
+        description: "Copy text, Markdown, CSV, or JSON to the system clipboard, or open a native Save dialog to write a file.",
+        parameters: {
+          type: "object",
+          properties: {
+            mode: { type: "string", enum: ["clipboard", "save"] },
+            content: { type: "string", description: "Text/Markdown/CSV/JSON content to copy or save." },
+            filename: { type: "string", description: "Suggested filename when mode is 'save' (e.g. 'report.md', 'table.csv')." }
+          },
+          required: ["mode", "content"]
+        }
+      }
+    },
+    {
+      type: "function",
+      function: {
+        name: "list_downloads",
+        description: "Inspect recent and in-progress browser downloads.",
+        parameters: {
+          type: "object",
+          properties: {
+            limit: { type: "integer", minimum: 1, maximum: 30 }
           }
         }
       }
@@ -602,6 +702,18 @@
     ],
     shield: [
       ["path", { d: "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" }]
+    ],
+    bookmark: [
+      ["path", { d: "M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" }]
+    ],
+    search: [
+      ["circle", { cx: "11", cy: "11", r: "8" }],
+      ["path", { d: "m21 21-4.3-4.3" }]
+    ],
+    download: [
+      ["path", { d: "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" }],
+      ["polyline", { points: "7 10 12 15 17 10" }],
+      ["line", { x1: "12", y1: "15", x2: "12", y2: "3" }]
     ]
   };
 
@@ -684,7 +796,67 @@
     const rawMove = getStrPref("panelMove", "movable");
     const panelMove = rawMove === "fixed" ? "fixed" : "movable";
     const webControl = getBoolPref("webControl", true);
-    return { providerKey, preset, baseUrl, model, apiKey, shortcut, confirmThreshold, accent, bgColor, fontSize, iconSize, uiSize, panelMove, webControl };
+    const fallbackModel = getStrPref("fallbackModel", "").trim();
+    return { providerKey, preset, baseUrl, model, fallbackModel, apiKey, shortcut, confirmThreshold, accent, bgColor, fontSize, iconSize, uiSize, panelMove, webControl };
+  }
+
+  const DEFAULT_SIDEBAR_ACTIONS = ["summarize", "sleep", "split", "settings"];
+
+  function getSidebarQuickActionIds() {
+    try {
+      const raw = getStrPref("sidebarActions", "");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length === 4) {
+          return parsed.map((v, i) => String(v || DEFAULT_SIDEBAR_ACTIONS[i]).trim() || DEFAULT_SIDEBAR_ACTIONS[i]);
+        }
+      }
+    } catch {}
+    return [...DEFAULT_SIDEBAR_ACTIONS];
+  }
+
+  function saveSidebarQuickActionIds(ids) {
+    const clean = DEFAULT_SIDEBAR_ACTIONS.map((def, i) => String(ids?.[i] || def).trim() || def);
+    setStrPref("sidebarActions", JSON.stringify(clean));
+  }
+
+  const MAX_SAVED_THREADS = 12;
+
+  function getSavedThreads() {
+    try {
+      const raw = getStrPref("threadsJson", "[]");
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.filter((t) => t && t.id && Array.isArray(t.messages)) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveSavedThreads(threads) {
+    try {
+      setStrPref("threadsJson", JSON.stringify((threads || []).slice(0, MAX_SAVED_THREADS)));
+    } catch {}
+  }
+
+  function saveThreadSnapshot(threadId, title, model, messages) {
+    if (!threadId || !Array.isArray(messages) || !messages.length) return;
+    const compact = messages.slice(-16).map((m) => ({
+      role: m.role === "assistant" ? "assistant" : "user",
+      content: String(m.content || "").slice(0, 6000)
+    }));
+    const list = getSavedThreads().filter((t) => t.id !== threadId);
+    list.unshift({
+      id: threadId,
+      title: String(title || compact[0]?.content || "Untitled thread").replace(/\s+/g, " ").trim().slice(0, 72),
+      model: String(model || ""),
+      updatedAt: Date.now(),
+      messages: compact
+    });
+    saveSavedThreads(list);
+  }
+
+  function deleteSavedThread(threadId) {
+    saveSavedThreads(getSavedThreads().filter((t) => t.id !== threadId));
   }
 
   function supportsVision(cfg) {
@@ -1046,17 +1218,48 @@
     return (el?.textContent || folder.label || "Folder").trim();
   }
 
+  function getZenWorkspacesApi() {
+    return window.gZenWorkspaces || (typeof gZenWorkspaces !== "undefined" ? gZenWorkspaces : null);
+  }
+
+  function getWorkspacesList() {
+    const zw = getZenWorkspacesApi();
+    if (!zw) return [];
+    try {
+      let raw = [];
+      if (typeof zw.getWorkspaces === "function") raw = zw.getWorkspaces();
+      else if (Array.isArray(zw._workspaceCache)) raw = zw._workspaceCache;
+      if (!Array.isArray(raw)) return [];
+      const activeId = zw.activeWorkspace || "";
+      return raw.map((w) => ({
+        id: w.uuid || w.id || "",
+        name: (w.name || "Workspace").trim(),
+        icon: w.icon || "",
+        active: Boolean((w.uuid || w.id) && (w.uuid || w.id) === activeId)
+      }));
+    } catch {
+      return [];
+    }
+  }
+
   function getTabsSnapshot() {
     const tabs = Array.from(gBrowser.tabs || []);
+    const workspaces = getWorkspacesList();
+    const wsNameById = new Map(workspaces.map((w) => [w.id, w.name]));
     const tabList = tabs.map((tab, index) => {
       const folder = tab.closest?.("zen-folder") || null;
+      const wsId = tab.getAttribute?.("zen-workspace-id") || null;
       return {
         index,
         title: (tab.label || "Untitled").trim(),
         url: tab.linkedBrowser?.currentURI?.spec || "",
         active: tab === gBrowser.selectedTab,
         pinned: Boolean(tab.pinned),
+        essential: Boolean(tab.hasAttribute?.("zen-essential")),
+        audible: Boolean(tab.soundPlaying),
         muted: Boolean(tab.muted),
+        workspaceId: wsId,
+        workspaceName: wsId ? (wsNameById.get(wsId) || null) : null,
         folderId: folder?.id || null,
         folderName: folder ? getFolderLabel(folder) : null
       };
@@ -1069,7 +1272,7 @@
       tabCount: folder.querySelectorAll(".tabbrowser-tab").length
     }));
 
-    return { activeTabIndex: tabs.indexOf(gBrowser.selectedTab), tabs: tabList, folders };
+    return { activeTabIndex: tabs.indexOf(gBrowser.selectedTab), tabs: tabList, folders, workspaces };
   }
 
   function openSingleTab(url, inBackground = false) {
@@ -1395,6 +1598,65 @@
           const old = doc.getElementById("zac-som-overlay");
           if (old) old.remove();
           send({ ok: true, cleared: true });
+          return;
+        }
+
+        if (req.mode === "find") {
+          const needle = String(req.query || "").trim();
+          if (!needle) {
+            send({ ok: false, error: "query is required." });
+            return;
+          }
+          const lower = needle.toLowerCase();
+          const maxMatches = Math.max(1, Math.min(40, Number(req.maxMatches) || 15));
+          const highlightIdx = Math.max(0, Number(req.highlightIndex) || 0);
+          const matches = [];
+          let totalCount = 0;
+          let targetNode = null;
+          try {
+            const walker = doc.createTreeWalker(doc.body || doc.documentElement, 4);
+            let node;
+            while ((node = walker.nextNode())) {
+              const parent = node.parentElement;
+              if (!parent || !isVisible(parent)) continue;
+              const tag = (parent.tagName || "").toLowerCase();
+              if (tag === "script" || tag === "style" || tag === "noscript") continue;
+              const text = String(node.nodeValue || "");
+              const textLower = text.toLowerCase();
+              let pos = 0;
+              while (true) {
+                const idx = textLower.indexOf(lower, pos);
+                if (idx === -1) break;
+                if (totalCount === highlightIdx) targetNode = parent;
+                if (matches.length < maxMatches) {
+                  const start = Math.max(0, idx - 50);
+                  const end = Math.min(text.length, idx + needle.length + 70);
+                  matches.push({
+                    index: totalCount,
+                    snippet: text.slice(start, end).replace(/\\s+/g, " ").trim(),
+                    tag
+                  });
+                }
+                totalCount++;
+                pos = idx + lower.length;
+              }
+            }
+          } catch {}
+          if (targetNode) {
+            try {
+              targetNode.scrollIntoView({ behavior: "smooth", block: "center" });
+              flashEl(targetNode, "Match " + (highlightIdx + 1) + "/" + totalCount);
+            } catch {}
+          }
+          send({
+            ok: true,
+            query: needle,
+            totalMatches: totalCount,
+            highlightedIndex: targetNode ? highlightIdx : -1,
+            matches,
+            title: (doc.title || "").trim(),
+            url: String(win.location && win.location.href || "")
+          });
           return;
         }
 
@@ -2177,6 +2439,12 @@
       case "manage_tabs": return args.action === "sleep" ? "Putting tabs to sleep…" : `Running ${args.action || "tab"} action…`;
       case "group_tabs": return `Grouping tabs into "${args.name || "Folder"}"…`;
       case "split_tabs": return args.action === "unsplit" ? "Exiting Split View…" : "Creating Zen Split View…";
+      case "manage_workspaces": return args.action === "list" ? "Listing Zen workspaces…" : `${args.action === "switch" ? "Switching" : "Moving tab to"} workspace…`;
+      case "search_history": return `Searching history${args.query ? ` for "${args.query}"` : ""}…`;
+      case "search_bookmarks": return `Searching bookmarks for "${args.query || ""}"…`;
+      case "find_in_page": return `Finding "${args.query || ""}" in page…`;
+      case "export_or_copy": return args.mode === "save" ? `Saving ${args.filename || "file"}…` : "Copying to clipboard…";
+      case "list_downloads": return "Checking browser downloads…";
       case "read_tab_content": return "Reading page content…";
       case "read_folder_content": return `Reading folder "${args.folderName || "active"}"…`;
       case "inspect_page": return "Inspecting webpage elements…";
@@ -2969,6 +3237,232 @@
       };
     }
 
+    if (name === "manage_workspaces") {
+      const zw = getZenWorkspacesApi();
+      const workspaces = getWorkspacesList();
+      if (!zw) {
+        return { summary: "Zen Workspaces unavailable", status: "error", payload: { ok: false, error: "gZenWorkspaces API is not available in this window." } };
+      }
+      const action = String(args.action || "list").toLowerCase();
+      if (action === "list") {
+        return {
+          summary: `Listed ${workspaces.length} Zen workspace${workspaces.length === 1 ? "" : "s"}`,
+          status: "done",
+          payload: { ok: true, workspaces }
+        };
+      }
+      const matchWs = () => {
+        if (args.workspaceId) {
+          return workspaces.find((w) => w.id === args.workspaceId) || null;
+        }
+        const q = String(args.workspaceName || "").trim().toLowerCase();
+        if (!q) return null;
+        return workspaces.find((w) => w.name.toLowerCase() === q)
+          || workspaces.find((w) => w.name.toLowerCase().includes(q))
+          || null;
+      };
+      const targetWs = matchWs();
+      if (!targetWs) {
+        return { summary: "Workspace not found", status: "error", payload: { ok: false, error: "Matching Zen workspace not found.", workspaces } };
+      }
+      if (action === "switch") {
+        try {
+          if (typeof zw.changeWorkspaceWithID === "function") await zw.changeWorkspaceWithID(targetWs.id);
+          else if (typeof zw.changeWorkspace === "function") await zw.changeWorkspace({ uuid: targetWs.id, id: targetWs.id });
+          else throw new Error("No workspace switch method found.");
+          return {
+            summary: `Switched to "${targetWs.name}"`,
+            status: "done",
+            payload: { ok: true, workspace: targetWs }
+          };
+        } catch (err) {
+          return { summary: "Workspace switch failed", status: "error", payload: { ok: false, error: err?.message || String(err) } };
+        }
+      }
+      if (action === "move_tab") {
+        const indices = Array.isArray(args.tabIndices) && args.tabIndices.length
+          ? args.tabIndices
+          : [tabs.indexOf(gBrowser.selectedTab)];
+        const moved = [];
+        for (const idx of indices) {
+          const t = tabs[idx];
+          if (!t) continue;
+          try {
+            if (typeof zw.moveTabToWorkspace === "function") {
+              zw.moveTabToWorkspace(t, targetWs.id);
+            } else if (typeof zw.moveTabsToWorkspace === "function") {
+              zw.moveTabsToWorkspace([t], targetWs.id);
+            } else {
+              t.setAttribute("zen-workspace-id", targetWs.id);
+            }
+            moved.push({ index: idx, title: t.label });
+          } catch {}
+        }
+        return {
+          summary: `Moved ${moved.length} tab${moved.length === 1 ? "" : "s"} to "${targetWs.name}"`,
+          status: moved.length ? "done" : "error",
+          payload: { ok: moved.length > 0, workspace: targetWs, moved }
+        };
+      }
+      return { summary: `Unsupported workspace action: ${action}`, status: "error", payload: { ok: false, error: `Unsupported action: ${action}` } };
+    }
+
+    if (name === "search_history") {
+      const q = String(args.query || "").trim();
+      const limit = Math.max(1, Math.min(40, Number(args.limit) || 15));
+      const hoursAgo = Number(args.hoursAgo);
+      try {
+        const conn = await PlacesUtils.promiseDBConnection();
+        const where = ["hidden = 0", "visit_count > 0"];
+        const params = { limit };
+        if (q) {
+          where.push("(LOWER(url) LIKE :q OR LOWER(COALESCE(title, '')) LIKE :q)");
+          params.q = `%${q.toLowerCase()}%`;
+        }
+        if (Number.isFinite(hoursAgo) && hoursAgo > 0) {
+          where.push("last_visit_date >= :minDate");
+          params.minDate = (Date.now() - hoursAgo * 3600 * 1000) * 1000;
+        }
+        const sql = `SELECT url, title, visit_count, last_visit_date FROM moz_places WHERE ${where.join(" AND ")} ORDER BY last_visit_date DESC LIMIT :limit`;
+        const rows = await conn.executeCached(sql, params);
+        const results = rows.map((r) => ({
+          url: r.getResultByName("url") || "",
+          title: r.getResultByName("title") || "(Untitled)",
+          visits: Number(r.getResultByName("visit_count") || 0),
+          lastVisited: r.getResultByName("last_visit_date")
+            ? new Date(Number(r.getResultByName("last_visit_date")) / 1000).toISOString()
+            : null
+        }));
+        return {
+          summary: `Found ${results.length} history item${results.length === 1 ? "" : "s"}`,
+          status: "done",
+          payload: { ok: true, count: results.length, results }
+        };
+      } catch (err) {
+        return { summary: "History search failed", status: "error", payload: { ok: false, error: err?.message || String(err) } };
+      }
+    }
+
+    if (name === "search_bookmarks") {
+      const q = String(args.query || "").trim();
+      if (!q) return { summary: "Query required", status: "error", payload: { ok: false, error: "Provide a search query." } };
+      const limit = Math.max(1, Math.min(50, Number(args.limit) || 20));
+      try {
+        const raw = await PlacesUtils.bookmarks.search({ query: q });
+        const results = (Array.isArray(raw) ? raw : [])
+          .filter((b) => b && b.url)
+          .slice(0, limit)
+          .map((b) => ({
+            guid: b.guid,
+            title: b.title || "(Untitled)",
+            url: b.url.href || String(b.url)
+          }));
+        return {
+          summary: `Found ${results.length} bookmark${results.length === 1 ? "" : "s"}`,
+          status: "done",
+          payload: { ok: true, count: results.length, results }
+        };
+      } catch (err) {
+        return { summary: "Bookmark search failed", status: "error", payload: { ok: false, error: err?.message || String(err) } };
+      }
+    }
+
+    if (name === "find_in_page") {
+      const tab = Number.isInteger(args.tabIndex) ? tabs[args.tabIndex] : gBrowser.selectedTab;
+      if (!tab) return { summary: "Tab not found", status: "error", payload: { ok: false, error: "Tab index not found." } };
+      const res = await runPageAgent(tab, {
+        mode: "find",
+        query: args.query,
+        highlightIndex: args.highlightIndex,
+        maxMatches: args.maxMatches
+      });
+      if (!res?.ok) return { summary: "Find in page failed", status: "error", payload: res || { ok: false, error: "Find failed." } };
+      if (tab === gBrowser.selectedTab || res.highlightedIndex >= 0) {
+        addSource?.({ title: res.title || tab.label, url: res.url });
+      }
+      return {
+        summary: `Found ${res.totalMatches || 0} match${res.totalMatches === 1 ? "" : "es"} for "${args.query}"`,
+        status: "done",
+        payload: res
+      };
+    }
+
+    if (name === "export_or_copy") {
+      const mode = String(args.mode || "clipboard").toLowerCase();
+      const content = String(args.content ?? "");
+      if (!content) return { summary: "Nothing to export", status: "error", payload: { ok: false, error: "content is empty." } };
+      if (mode === "clipboard") {
+        try {
+          const clip = Cc["@mozilla.org/widget/clipboardhelper;1"].getService(Ci.nsIClipboardHelper);
+          clip.copyString(content);
+          showToast("Copied to clipboard");
+          return {
+            summary: `Copied ${content.length} chars to clipboard`,
+            status: "done",
+            payload: { ok: true, mode: "clipboard", chars: content.length }
+          };
+        } catch (err) {
+          return { summary: "Clipboard copy failed", status: "error", payload: { ok: false, error: err?.message || String(err) } };
+        }
+      }
+      if (mode === "save") {
+        try {
+          const fp = Cc["@mozilla.org/filepicker;1"].createInstance(Ci.nsIFilePicker);
+          fp.init(window.browsingContext || window, "Save Exported Content", Ci.nsIFilePicker.modeSave);
+          fp.defaultString = String(args.filename || "zen-ai-export.md").replace(/[\\/:*?"<>|]/g, "_");
+          fp.appendFilters(Ci.nsIFilePicker.filterAll);
+          const picked = await new Promise((resolve) => fp.open((res) => resolve(res)));
+          if (picked !== Ci.nsIFilePicker.returnOK && picked !== Ci.nsIFilePicker.returnReplace) {
+            return { summary: "Save cancelled", status: "cancelled", payload: { ok: false, cancelled: true } };
+          }
+          await IOUtils.writeUTF8(fp.file.path, content);
+          showToast(`Saved ${fp.file.leafName}`);
+          return {
+            summary: `Saved ${fp.file.leafName}`,
+            status: "done",
+            payload: { ok: true, mode: "save", path: fp.file.path, chars: content.length }
+          };
+        } catch (err) {
+          return { summary: "File save failed", status: "error", payload: { ok: false, error: err?.message || String(err) } };
+        }
+      }
+      return { summary: `Unsupported export mode: ${mode}`, status: "error", payload: { ok: false, error: `Unsupported mode: ${mode}` } };
+    }
+
+    if (name === "list_downloads") {
+      const limit = Math.max(1, Math.min(30, Number(args.limit) || 15));
+      try {
+        let dlMod = globalThis.Downloads;
+        if (!dlMod && typeof ChromeUtils !== "undefined") {
+          dlMod = ChromeUtils.importESModule("resource://gre/modules/Downloads.sys.mjs").Downloads;
+        }
+        const list = await dlMod.getList(dlMod.ALL);
+        const all = await list.getAll();
+        const items = all
+          .slice()
+          .sort((a, b) => (b.startTime?.getTime?.() || 0) - (a.startTime?.getTime?.() || 0))
+          .slice(0, limit)
+          .map((d) => ({
+            filename: (d.target?.path || "").split(/[\\/]/).pop() || "download",
+            url: d.source?.url || "",
+            succeeded: Boolean(d.succeeded),
+            stopped: Boolean(d.stopped),
+            hasProgress: Boolean(d.hasProgress),
+            progress: Number(d.progress || 0),
+            totalBytes: Number(d.totalBytes || 0),
+            error: d.error ? String(d.error.message || d.error) : null,
+            startTime: d.startTime ? d.startTime.toISOString() : null
+          }));
+        return {
+          summary: `Listed ${items.length} recent download${items.length === 1 ? "" : "s"}`,
+          status: "done",
+          payload: { ok: true, count: items.length, downloads: items }
+        };
+      } catch (err) {
+        return { summary: "Downloads unavailable", status: "error", payload: { ok: false, error: err?.message || String(err) } };
+      }
+    }
+
     return { summary: `Unknown tool: ${name}`, status: "error", payload: { ok: false, error: `Unknown tool: ${name}` } };
   }
 
@@ -3019,7 +3513,9 @@
         const rawMeta = parsed?.error?.metadata?.raw;
         errMsg = rawMeta || parsed?.error?.message || parsed?.message || errMsg;
       } catch {}
-      throw new Error(`API Error (${res.status}): ${errMsg}`);
+      const err = new Error(`API Error (${res.status}): ${errMsg}`);
+      err.status = res.status;
+      throw err;
     }
 
     // Graceful fallback if endpoint returned standard JSON instead of SSE
@@ -3106,6 +3602,21 @@
     };
   }
 
+  async function streamChatWithFallback(messages, config, signal, callbacks = {}) {
+    try {
+      return await streamChatCompletion(messages, config, signal, callbacks);
+    } catch (err) {
+      const status = Number(err?.status || 0);
+      const fb = (config.fallbackModel || "").trim();
+      if ((status === 429 || status === 503) && fb && fb !== config.model && !signal?.aborted) {
+        callbacks.onFallback?.(fb, status);
+        const fbConfig = { ...config, model: fb };
+        return await streamChatCompletion(messages, fbConfig, signal, callbacks);
+      }
+      throw err;
+    }
+  }
+
   // ---------------- Redesigned UI & Agentic Mechanics ----------------
 
   let panel;
@@ -3140,6 +3651,9 @@
   let providerSelect;
   let baseUrlInput;
   let modelInput;
+  let fallbackModelInput;
+  let fabIdleControls;
+  let sidebarActionSelects = [];
   let modelDropdown;
   let modelSearchInput;
   let modelFilterBar;
@@ -3178,6 +3692,8 @@
 
   // Runtime State
   let conversation = [];
+  let activeThreadId = null;
+  let hasUnreadDone = false;
   let attachedContexts = [];
   let pendingUndoNotes = [];
   let isBusy = false;
@@ -3549,14 +4065,34 @@
 
   function renderRecents() {
     if (!recentsSection || !recentsList) return;
+    const threads = getSavedThreads();
     const recents = getRecents();
-    if (!recents.length) {
+    if (!threads.length && !recents.length) {
       recentsSection.style.display = "none";
       return;
     }
     recentsSection.style.display = "flex";
     recentsList.replaceChildren();
-    for (const item of recents.slice(0, 4)) {
+    for (const thread of threads.slice(0, 4)) {
+      const row = make("div", { class: "zac-recent-row" });
+      const btn = make("button", { class: "zac-recent-item zac-recent-thread", type: "button", title: thread.title });
+      btn.append(
+        icon("brain", 12),
+        make("span", { class: "zac-recent-text", text: thread.title }),
+        make("span", { class: "zac-recent-meta", text: `${thread.messages.length} msgs` })
+      );
+      btn.addEventListener("click", () => loadSavedThread(thread));
+      const del = make("button", { class: "zac-recent-del", type: "button", title: "Delete thread" });
+      del.append(icon("close", 11));
+      del.addEventListener("click", (e) => {
+        e.stopPropagation();
+        deleteSavedThread(thread.id);
+        renderRecents();
+      });
+      row.append(btn, del);
+      recentsList.append(row);
+    }
+    for (const item of recents.slice(0, Math.max(0, 5 - threads.slice(0, 4).length))) {
       const btn = make("button", { class: "zac-recent-item", type: "button", title: item });
       btn.append(
         icon("history", 12),
@@ -3896,12 +4432,46 @@
 
   // ---------------- Scroll & Busy Helpers ----------------
 
+  function renderSidebarQuickActions() {
+    if (!fabIdleControls) return;
+    fabIdleControls.replaceChildren();
+    const ids = getSidebarQuickActionIds();
+    const allCmds = getAllCommands();
+    for (const id of ids) {
+      const cmd = allCmds.find((c) => c.id === id) || COMMANDS.find((c) => c.id === "settings");
+      if (!cmd) continue;
+      const b = make("button", {
+        class: "zac-sc-ctrl-btn",
+        type: "button",
+        title: cmd.label || `/${cmd.id}`
+      });
+      b.append(icon(cmd.icon || "terminal", 13));
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (cmd.action === "sleep" || cmd.action === "split") {
+          executeSlashCommand(cmd, "");
+        } else {
+          restoreFromFab();
+          executeSlashCommand(cmd, "");
+        }
+      }, { signal: instanceAbort.signal });
+      fabIdleControls.append(b);
+    }
+  }
+
   function updateSidebarControllerIdle() {
     if (!fabWrap || isBusy) return;
     const cfg = getConfig();
-    if (fabTitleEl) fabTitleEl.textContent = "Zen AI Commander";
-    if (fabSubEl) fabSubEl.textContent = `${cfg.model || cfg.preset.label} · ${cfg.shortcut}`;
-    if (fabStatusText) fabStatusText.textContent = "Zen AI";
+    fabWrap.classList.toggle("zac-fab-done", hasUnreadDone);
+    if (hasUnreadDone) {
+      if (fabTitleEl) fabTitleEl.textContent = "Task finished";
+      if (fabSubEl) fabSubEl.textContent = "Result ready — click to view";
+      if (fabStatusText) fabStatusText.textContent = "Done · View";
+    } else {
+      if (fabTitleEl) fabTitleEl.textContent = "Zen AI Commander";
+      if (fabSubEl) fabSubEl.textContent = `${cfg.model || cfg.preset.label} · ${cfg.shortcut}`;
+      if (fabStatusText) fabStatusText.textContent = "Zen AI";
+    }
     if (fabHeadActionBtn) {
       fabHeadActionBtn.replaceChildren(icon("plus", 12));
       fabHeadActionBtn.title = "New Chat";
@@ -4091,52 +4661,9 @@
       else restoreFromFab();
     }, { signal: instanceAbort.signal });
 
-    // Idle quick-action icons (Summarize, Sleep Tabs, Split View, Settings)
-    const idleControls = make("div", { class: "zac-sc-controls zac-sc-idle-controls" });
-    const quickActions = [
-      {
-        iconName: "file",
-        title: "Summarize active tab",
-        run: () => {
-          restoreFromFab();
-          const cmd = COMMANDS.find((c) => c.id === "summarize");
-          if (cmd) executeSlashCommand(cmd, "");
-        }
-      },
-      {
-        iconName: "moon",
-        title: "Sleep all inactive tabs",
-        run: () => {
-          const cmd = COMMANDS.find((c) => c.id === "sleep");
-          if (cmd) executeSlashCommand(cmd, "");
-        }
-      },
-      {
-        iconName: "columns",
-        title: "Toggle Split View",
-        run: () => {
-          const cmd = COMMANDS.find((c) => c.id === "split");
-          if (cmd) executeSlashCommand(cmd, "");
-        }
-      },
-      {
-        iconName: "gear",
-        title: "Zen AI Settings",
-        run: () => {
-          restoreFromFab();
-          setViewMode("settings");
-        }
-      }
-    ];
-    for (const qa of quickActions) {
-      const b = make("button", { class: "zac-sc-ctrl-btn", type: "button", title: qa.title });
-      b.append(icon(qa.iconName, 13));
-      b.addEventListener("click", (e) => {
-        e.stopPropagation();
-        qa.run();
-      }, { signal: instanceAbort.signal });
-      idleControls.append(b);
-    }
+    // Idle quick-action icons (customizable in Settings)
+    fabIdleControls = make("div", { class: "zac-sc-controls zac-sc-idle-controls" });
+    renderSidebarQuickActions();
 
     // Active/Busy controls (Pause/Resume + Stop)
     const busyControls = make("div", { class: "zac-sc-controls zac-sc-busy-controls" });
@@ -4160,7 +4687,7 @@
 
     busyControls.append(fabPauseBtn, fabStopBtn);
 
-    bar.append(fabBtn, fabStatusWrap, idleControls, busyControls);
+    bar.append(fabBtn, fabStatusWrap, fabIdleControls, busyControls);
     card.append(expandWrap, bar);
     fabWrap.append(card);
 
@@ -4560,12 +5087,49 @@
 
   // ---------------- Conversation Execution Engine ----------------
 
+  function loadSavedThread(thread) {
+    if (!thread || !Array.isArray(thread.messages) || !thread.messages.length) return;
+    setPaused(false);
+    if (isBusy && activeAbort) activeAbort.abort();
+    resolveConfirm(false);
+    closeMenu();
+    conversation = thread.messages.map((m) => ({
+      role: m.role === "assistant" ? "assistant" : "user",
+      content: String(m.content || "")
+    }));
+    activeThreadId = thread.id;
+    hasUnreadDone = false;
+    attachedContexts = [];
+    pendingUndoNotes = [];
+    lastUserPrompt = "";
+    lastUserAttachments = [];
+    renderAttachmentChips();
+    chatScroller?.replaceChildren();
+    setViewMode("chat");
+    for (let i = 0; i < conversation.length; i++) {
+      const msg = conversation[i];
+      if (msg.role === "user") {
+        appendUserMessage(msg.content, [], i);
+      } else {
+        const turn = createAssistantMessage();
+        turn.clearThinking();
+        turn.setContent(msg.content, false);
+      }
+    }
+    updateContextIndicator();
+    updateSidebarControllerIdle();
+    showToast(`Loaded thread: ${thread.title.slice(0, 32)}`);
+    promptInput?.focus();
+  }
+
   function clearConversation() {
     setPaused(false);
     if (isBusy && activeAbort) activeAbort.abort();
     resolveConfirm(false);
     closeMenu();
     conversation = [];
+    activeThreadId = null;
+    hasUnreadDone = false;
     attachedContexts = [];
     pendingUndoNotes = [];
     approvedWebHosts.clear();
@@ -4580,6 +5144,7 @@
     chatScroller?.replaceChildren();
     setViewMode("home");
     updateContextIndicator();
+    updateSidebarControllerIdle();
     showToast("Started a new chat");
     promptInput?.focus();
   }
@@ -4588,15 +5153,19 @@
     const snap = getTabsSnapshot();
     const active = snap.tabs[snap.activeTabIndex];
     const compactTabs = snap.tabs.slice(0, 40).map((t) => (
-      `[${t.index}]${t.active ? " (ACTIVE)" : ""}${t.folderName ? ` {${t.folderName}}` : ""} ${t.title} — ${t.url}`
+      `[${t.index}]${t.active ? " (ACTIVE)" : ""}${t.audible ? " (AUDIBLE)" : ""}${t.muted ? " (MUTED)" : ""}${t.essential ? " (ESSENTIAL)" : ""}${t.workspaceName ? ` [${t.workspaceName}]` : ""}${t.folderName ? ` {${t.folderName}}` : ""} ${t.title} — ${t.url}`
     ));
     const folderSummary = snap.folders.length
       ? snap.folders.map((f) => `"${f.name}" (${f.tabCount} tabs)`).join(", ")
+      : "None";
+    const wsSummary = snap.workspaces?.length
+      ? snap.workspaces.map((w) => `"${w.name}"${w.active ? " (active)" : ""}`).join(", ")
       : "None";
 
     return [
       `Current Browser Context (${snap.tabs.length} open tabs):`,
       active ? `Active Tab: [${active.index}] ${active.title} — ${active.url}` : "Active Tab: none",
+      `Zen Workspaces: ${wsSummary}`,
       `Zen Folders: ${folderSummary}`,
       "Open Tabs:",
       ...compactTabs
@@ -4661,6 +5230,9 @@
     if (conversation.length > 24) conversation = conversation.slice(-24);
     updateContextIndicator();
 
+    if (!activeThreadId) activeThreadId = `t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    hasUnreadDone = false;
+
     const uiTurn = createAssistantMessage();
     activeAbort = new AbortController();
     setBusy(true);
@@ -4673,6 +5245,7 @@
       ];
 
       let finalText = "";
+      let activeConfig = config;
       const maxRounds = config.webControl ? MAX_WEB_TOOL_ROUNDS : MAX_TOOL_ROUNDS;
 
       for (let round = 0; round < maxRounds; round++) {
@@ -4685,7 +5258,12 @@
 
         let assistantMsg;
         try {
-          assistantMsg = await streamChatCompletion(workingMessages, config, activeAbort.signal, {
+          assistantMsg = await streamChatWithFallback(workingMessages, activeConfig, activeAbort.signal, {
+            onFallback(fbModel, status) {
+              activeConfig = { ...activeConfig, model: fbModel };
+              showToast(`Rate limit (${status}) — switched to ${fbModel}`, "warn");
+              setFabStatus(`Fallback: ${fbModel}`);
+            },
             onReasoning(rText) {
               if (!roundDone) uiTurn.updateReasoning(rText);
             },
@@ -4772,6 +5350,9 @@
 
       if (!finalText) finalText = "Completed the requested browser actions.";
       conversation.push({ role: "assistant", content: finalText });
+      saveThreadSnapshot(activeThreadId, conversation[0]?.content || lastUserPrompt, activeConfig.model, conversation);
+      renderRecents();
+      if (panel?.state !== "open") hasUnreadDone = true;
       uiTurn.setContent(finalText, false);
       updateContextIndicator();
     } catch (err) {
@@ -4797,6 +5378,7 @@
     providerSelect.value = PROVIDERS[cfg.providerKey] ? cfg.providerKey : "custom";
     baseUrlInput.value = cfg.baseUrl;
     modelInput.value = cfg.model;
+    if (fallbackModelInput) fallbackModelInput.value = cfg.fallbackModel || "";
     apiKeyInput.value = cfg.apiKey;
     apiKeyInput.type = "password";
     if (keyToggleBtn) keyToggleBtn.replaceChildren(icon("eye", 13));
@@ -4832,6 +5414,17 @@
     panel?.querySelectorAll(".zac-seg-btn[data-web]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.web === (selectedWebControl ? "on" : "off"));
     });
+    if (sidebarActionSelects.length === 4) {
+      const ids = getSidebarQuickActionIds();
+      const cmds = getAllCommands();
+      sidebarActionSelects.forEach((sel, idx) => {
+        sel.replaceChildren();
+        for (const c of cmds) {
+          sel.append(make("option", { value: c.id, text: `${c.label || "/" + c.id}` }));
+        }
+        sel.value = ids[idx] || DEFAULT_SIDEBAR_ACTIONS[idx];
+      });
+    }
 
     if (testConnStatus) {
       testConnStatus.textContent = "";
@@ -5067,6 +5660,7 @@
     setStrPref("provider", prov);
     setStrPref("baseUrl", baseUrlInput.value.trim());
     setStrPref("model", modelInput.value.trim());
+    if (fallbackModelInput) setStrPref("fallbackModel", fallbackModelInput.value.trim());
     setStrPref(`apiKey.${prov}`, apiKeyInput.value.trim());
     setStrPref("shortcut", shortcutInput.value.trim() || "Alt+Shift+K");
     setIntPref("confirmThreshold", Math.max(1, Number(thresholdInput.value) || 3));
@@ -5077,6 +5671,10 @@
     setStrPref("uiSize", selectedUiSize || "default");
     setStrPref("panelMove", selectedPanelMove === "fixed" ? "fixed" : "movable");
     setBoolPref("webControl", Boolean(selectedWebControl));
+    if (sidebarActionSelects.length === 4) {
+      saveSidebarQuickActionIds(sidebarActionSelects.map((s) => s.value));
+      renderSidebarQuickActions();
+    }
 
     const toolbarBtn = document.getElementById(BUTTON_ID);
     if (toolbarBtn) toolbarBtn.setAttribute("tooltiptext", `Zen AI Commander (${getConfig().shortcut})`);
@@ -5333,6 +5931,7 @@
     });
     keyWrap.append(apiKeyInput, keyToggleBtn);
 
+    fallbackModelInput = make("input", { class: "zac-input", type: "text", placeholder: "Optional backup model on 429 rate-limit" });
     shortcutInput = make("input", { class: "zac-input", type: "text", placeholder: "Alt+Shift+K" });
     thresholdInput = make("input", { class: "zac-input", type: "number", min: "1", max: "50", value: "3" });
 
@@ -5341,6 +5940,7 @@
       makeField("Provider", providerSelect),
       makeField("Model", modelPickerWrap),
       makeField("Base URL", baseUrlInput, true),
+      makeField("Backup Model (auto-fallback on 429)", fallbackModelInput, true),
       makeField("API Key (per provider, local pref)", keyWrap, true),
       makeField("Global Shortcut", shortcutInput),
       makeField("Confirm closing ≥ N tabs", thresholdInput)
@@ -5547,7 +6147,18 @@
     });
 
     appearHead.append(resetAppearBtn);
-    appearCard.append(appearHead, colorBlock, bgBlock, posBlock, webCtrlBlock, uiSizeBlock, slidersGrid);
+    const sidebarActionsBlock = make("div", { class: "zac-appear-block" });
+    sidebarActionsBlock.append(make("span", { class: "zac-field-label", text: "Sidebar Controller Quick Actions (4 Slots)" }));
+    const qaGrid = make("div", { class: "zac-qa-grid" });
+    sidebarActionSelects = [];
+    for (let i = 0; i < 4; i++) {
+      const sel = make("select", { class: "zac-input zac-select zac-qa-select", title: `Quick Action Slot ${i + 1}` });
+      sidebarActionSelects.push(sel);
+      qaGrid.append(sel);
+    }
+    sidebarActionsBlock.append(qaGrid);
+
+    appearCard.append(appearHead, colorBlock, bgBlock, posBlock, webCtrlBlock, uiSizeBlock, slidersGrid, sidebarActionsBlock);
 
     // ---- Custom Slash Commands Card ----
     const customCmdsCard = make("div", { class: "zac-appear-card zac-custom-card" });
@@ -5899,6 +6510,10 @@
     if (panel.state === "open") {
       panel.hidePopup();
       return;
+    }
+    if (hasUnreadDone) {
+      hasUnreadDone = false;
+      updateSidebarControllerIdle();
     }
 
     const isFixed = getConfig().panelMove === "fixed";
