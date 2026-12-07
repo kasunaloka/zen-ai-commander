@@ -112,6 +112,14 @@
       contextWindow: 32000,
       needsKey: false
     },
+    local: {
+      label: "Zen Local Sidecar (SQLite + Router)",
+      baseUrl: "http://127.0.0.1:4821/v1",
+      model: "auto",
+      models: ["auto", "deepseek-chat", "deepseek-reasoner", "gemini-3.5-flash-lite", "gemini-3.8-flash"],
+      contextWindow: 128000,
+      needsKey: true
+    },
     custom: {
       label: "Custom",
       baseUrl: "",
@@ -1298,6 +1306,54 @@
     return parts.join("\n\n");
   }
 
+  let sidecarMemoryMigrated = false;
+
+  function getLocalSidecarOrigin(cfg) {
+    if (!cfg || cfg.providerKey !== "local") return null;
+    const raw = String(cfg.baseUrl || "http://127.0.0.1:4821/v1").trim();
+    try {
+      const u = new URL(raw);
+      return `${u.protocol}//${u.host}`;
+    } catch {
+      return "http://127.0.0.1:4821";
+    }
+  }
+
+  async function sidecarRequest(cfg, apiPath, opts = {}) {
+    const origin = getLocalSidecarOrigin(cfg);
+    if (!origin || !cfg.apiKey) return { ok: false, offline: true };
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs || 7000);
+    try {
+      const res = await fetch(`${origin}${apiPath}`, {
+        method: opts.method || "GET",
+        signal: ctrl.signal,
+        headers: {
+          "Content-Type": "application/json",
+          "X-ZAC-Token": cfg.apiKey
+        },
+        body: opts.body ? JSON.stringify(opts.body) : undefined
+      });
+      if (res.status === 401) {
+        return { ok: false, authError: true, status: 401, error: "Invalid Local Sidecar Token — check X-ZAC-Token in Settings." };
+      }
+      const data = await res.json().catch(() => null);
+      return { ok: res.ok, status: res.status, data };
+    } catch (err) {
+      return { ok: false, offline: true, error: err?.message || "Sidecar offline" };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function ensureSidecarMemoryMigrated(cfg) {
+    if (sidecarMemoryMigrated || cfg?.providerKey !== "local" || !cfg.apiKey) return;
+    const localEntries = getUserMemoryEntries();
+    if (!localEntries.length) { sidecarMemoryMigrated = true; return; }
+    const res = await sidecarRequest(cfg, "/v1/memories", { method: "POST", body: { migrate: localEntries }, timeoutMs: 3000 });
+    if (res.ok) sidecarMemoryMigrated = true;
+  }
+
   const webSearchCache = new Map();
   const WEB_SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
 
@@ -1523,7 +1579,7 @@
     const prov = cfg.providerKey;
     const m = String(cfg.model || "").toLowerCase();
     if (prov === "deepseek") return false;
-    if (prov === "gemini" || prov === "openai") return true;
+    if (prov === "gemini" || prov === "openai" || prov === "local") return true;
     if (/vision|\bvl\b|-vl|gemini|gpt-4o|gpt-4\.1|gemma-[34]|llama-4|claude-3|claude-4|pixtral|llava|minicpm-v|qwen2\.5-vl|qwen2\.5vl/i.test(m)) {
       return true;
     }
@@ -4864,6 +4920,38 @@
       const timeRange = ["any", "day", "week", "month", "year"].includes(args.timeRange) ? args.timeRange : "any";
       const limit = Math.max(1, Math.min(10, Number(args.limit) || 6));
       const readTop = Math.max(0, Math.min(3, Number(args.readTop) || 0));
+
+      // Prefer Local Sidecar SQLite-cached & SSRF-hardened search when active
+      if (config.providerKey === "local" && config.apiKey) {
+        const sc = await sidecarRequest(config, "/v1/search", {
+          method: "POST",
+          timeoutMs: 12000,
+          body: { query: rawQ, engine, site: siteFilter, timeRange, limit, readTop }
+        });
+        if (sc.authError) {
+          return { summary: "Sidecar auth failed (401)", status: "error", payload: { ok: false, error: sc.error } };
+        }
+        if (sc.ok && sc.data?.ok) {
+          const payload = sc.data;
+          let openedTabIndex = null;
+          if (args.openTop && payload.results?.[0]?.url) {
+            const tab = openSingleTab(payload.results[0].url, false);
+            await waitForTabReady(tab, 3500);
+            openedTabIndex = Array.from(gBrowser.tabs || []).indexOf(tab);
+            payload.openedTabIndex = openedTabIndex >= 0 ? openedTabIndex : undefined;
+            addSource?.({ title: payload.results[0].title, url: payload.results[0].url });
+          } else {
+            for (const r of (payload.results || []).slice(0, 3)) addSource?.({ title: r.title, url: r.url });
+          }
+          const readCount = (payload.results || []).filter((r) => r.content).length;
+          return {
+            summary: `${payload.engine || "Sidecar"}: ${(payload.results || []).length} result${(payload.results || []).length === 1 ? "" : "s"}${payload.cached ? " (SQLite)" : ""}${readCount ? ` · read ${readCount}` : ""}`,
+            status: "done",
+            payload
+          };
+        }
+      }
+
       const q = siteFilter && !/\bsite:/i.test(rawQ) ? `site:${siteFilter} ${rawQ}` : rawQ;
       const cacheKey = `${engine}|${q.toLowerCase()}|${timeRange}|${limit}|${readTop}`;
 
@@ -5182,6 +5270,11 @@
           pinned: args.pinned
         });
         const saved = saveUserMemoryEntries(res.entries);
+        if (config.providerKey === "local" && config.apiKey && res.entry) {
+          ensureSidecarMemoryMigrated(config).then(() =>
+            sidecarRequest(config, "/v1/memories", { method: "POST", body: res.entry })
+          ).catch(() => {});
+        }
         try { renderMemorySettings(); } catch {}
         return {
           summary: `${res.updated ? "Updated" : "Remembered"}: "${(res.entry?.text || fact).slice(0, 38)}"`,
@@ -5217,6 +5310,9 @@
           return true;
         });
         const saved = saveUserMemoryEntries(next);
+        if (config.providerKey === "local" && config.apiKey) {
+          sidecarRequest(config, "/v1/memories", { method: "DELETE", body: { id: targetId, text: fact } }).catch(() => {});
+        }
         try { renderMemorySettings(); } catch {}
         return { summary: `Removed ${cur.length - saved.length} memory item(s)`, status: "done", payload: { ok: true, removed: cur.length - saved.length, count: saved.length } };
       }
@@ -5349,7 +5445,10 @@
 
     const endpoint = `${config.baseUrl}/chat/completions`;
     const headers = { "Content-Type": "application/json" };
-    if (config.apiKey) headers.Authorization = `Bearer ${config.apiKey}`;
+    if (config.apiKey) {
+      headers.Authorization = `Bearer ${config.apiKey}`;
+      if (config.providerKey === "local") headers["X-ZAC-Token"] = config.apiKey;
+    }
     if (config.providerKey === "openrouter") {
       headers["HTTP-Referer"] = "https://zen-browser.app";
       headers["X-Title"] = "Zen AI Commander";

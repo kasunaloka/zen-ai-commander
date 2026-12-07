@@ -85,3 +85,42 @@ A monochrome obsidian, keyboard-first agentic AI command bar for **Zen Browser**
   ```bash
   node tests/run-tests.js
   ```
+
+
+---
+
+## Local Sidecar Backend (`server/` — Node.js v24 + Built-in SQLite FTS5)
+
+For maximum speed, cross-provider free fallback (**DeepSeek → Gemini Free → OpenRouter `:free`**), SSRF-hardened parallel search caching, and SQLite FTS5 memory/playbooks, run the zero-dependency local daemon:
+
+```bash
+cp server/.env.example server/.env
+chmod 600 server/.env
+# Add your DEEPSEEK_API_KEY, GEMINI_API_KEY, and/or OPENROUTER_API_KEY in server/.env
+node --env-file=server/.env server/index.js
+```
+
+On first launch, the daemon prints your local auth token (`~/.local/share/zen-ai-commander/token`, mode `0600`). In Zen AI Commander **Settings → AI & Models**:
+1. Select **Provider:** `Zen Local Sidecar (SQLite + Router)`
+2. Paste the printed token into **API Key** and click **Test Connection**
+
+### Optional: Linux Auto-Start (`systemd --user`)
+Save to `~/.config/systemd/user/zen-ai-sidecar.service`:
+```ini
+[Unit]
+Description=Zen AI Commander Local Sidecar
+After=network-online.target
+
+[Service]
+WorkingDirectory=/mnt/ssd/zen-ai-commander
+ExecStart=/usr/bin/env node --env-file=/mnt/ssd/zen-ai-commander/server/.env /mnt/ssd/zen-ai-commander/server/index.js
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
+```
+Enable with:
+```bash
+systemctl --user daemon-reload && systemctl --user enable --now zen-ai-sidecar
+```
