@@ -3584,6 +3584,14 @@
             if (tc.id) entry.id = tc.id;
             if (tc.function?.name) entry.function.name += tc.function.name;
             if (tc.function?.arguments) entry.function.arguments += tc.function.arguments;
+            if (tc.extra_content && typeof tc.extra_content === "object") {
+              entry.extra_content = {
+                ...(entry.extra_content || {}),
+                ...tc.extra_content,
+                ...(tc.extra_content.google ? { google: { ...(entry.extra_content?.google || {}), ...tc.extra_content.google } } : {})
+              };
+            }
+            if (tc.thought_signature) entry.thought_signature = tc.thought_signature;
           }
         }
       }
