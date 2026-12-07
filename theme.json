@@ -1,7 +1,7 @@
 {
   "id": "zen-ai-commander",
   "name": "Zen AI Commander",
-  "description": "Keyboard-first agentic AI command bar for Zen Browser powered by DeepSeek or any OpenAI-compatible API. Features / slash commands, @-tab/folder context attachments, live run timeline with 1-click Undo, and streaming answers.",
+  "description": "Comet/Dia-class agentic AI Commander for Zen Browser: Docked Right Sidebar or Floating Popup, Zen Sidebar AI Controller with audio-reactive dot-circle Voice Orb, Streaming Sentence TTS & Gemini Live Call, 24 browser/web automation tools, Personal Memory, YouTube Transcript reader, and Tabbed Settings.",
   "scripts": {
     "zen-ai-commander.uc.js": {
       "include": ["chrome://browser/content/browser.xhtml"]
@@ -11,8 +11,8 @@
     "chrome": "zen-ai-commander.css"
   },
   "readme": "README.md",
-  "author": "Local custom mod",
-  "version": "0.2.0",
-  "tags": ["Zen Browser", "AI", "DeepSeek", "Tabs", "Summarizer", "Productivity"],
+  "author": "kasunaloka",
+  "version": "1.0.0",
+  "tags": ["Zen Browser", "AI", "Voice", "Web Agent", "Sidebar", "Workspaces", "DeepSeek", "Gemini", "Productivity"],
   "fork": ["zen"]
 }

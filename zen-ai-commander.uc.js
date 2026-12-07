@@ -141,6 +141,9 @@
     manage_workspaces: "layers",
     web_search: "globe",
     update_plan: "list",
+    save_memory: "brain",
+    get_youtube_transcript: "file",
+    manage_bookmarks: "bookmark",
     search_history: "history",
     search_bookmarks: "bookmark",
     find_in_page: "search",
@@ -171,7 +174,7 @@
     "9. For Website Control tasks (clicking buttons, filling forms, dropdowns, hovering menus, creating YouTube playlists, searching inside a site), ALWAYS call inspect_page first to get [eN] element refs, then use page_action or batch_page_actions (preferred for multi-step sequences like type -> press_key -> wait_for to save turns). Supported actions: click, click_at(x,y), hover, type(clear/append), select_option, check, press_key, scroll, wait, wait_for, navigate, back, forward, reload. Use extract_page_data for tables, links, headings, images, or highlighted selection text, or find_in_page to locate exact text inside a tab. Never invent eN refs.",
     "10. If capture_tab is available (vision-capable model), use it when DOM labels are unclear, icon-only, or canvas-based. By default capture_tab overlays numbered e1, e2... Set-of-Mark badges on visible elements so you can read the badge and click its ref directly.",
     "11. For long multi-step tasks (3+ actions, e.g. creating playlists, filling multi-page forms, researching multiple sites), call update_plan first with your step checklist and update step statuses as you finish them. After page_action, inspect the returned snapshot and verified.changed flag: (a) if === OPEN DIALOG / MENU === is shown, interact with elements inside the dialog first before touching background controls; (b) use the [in: \"Row Title\"] context to distinguish repeated buttons like multiple 'Action menu' buttons in a song/search list; (c) NEVER repeat the exact same failing or no-op click — try a different ref, scroll, click_at(x,y), or capture_tab instead.",
-    "12. Use manage_workspaces to list/switch Zen workspaces or move tabs between workspaces. Use web_search for live online searches (engine: 'web' or 'wikipedia') and set openTop: true or call open_tabs + read_tab_content when asked to open a topic website and summarize it. Use search_history, search_bookmarks, and list_downloads for browser memory tasks. Use export_or_copy when the user asks to copy results to the clipboard or save as a Markdown/CSV/JSON file."
+    "12. Use manage_workspaces to list/switch Zen workspaces or move tabs between workspaces. Use web_search for live online searches (engine: 'web' or 'wikipedia') and set openTop: true or call open_tabs + read_tab_content when asked to open a topic website and summarize it. Use get_youtube_transcript to summarize or inspect captions of any YouTube video tab. Use save_memory when the user asks you to remember a preference or personal fact. Use search_history, search_bookmarks, manage_bookmarks, and list_downloads for browser memory tasks. Use export_or_copy when the user asks to copy results to the clipboard or save as a Markdown/CSV/JSON file."
   ].join("\n");
 
   const TOOLS_SCHEMA = [
@@ -440,6 +443,52 @@
             }
           },
           required: ["goal", "steps"]
+        }
+      }
+    },
+    {
+      type: "function",
+      function: {
+        name: "save_memory",
+        description: "Save, list, or remove a persistent user preference or fact in Zen AI Commander's personal memory.",
+        parameters: {
+          type: "object",
+          properties: {
+            action: { type: "string", enum: ["add", "list", "remove"] },
+            fact: { type: "string", description: "Concise fact or preference to remember (for add) or match substring (for remove)." }
+          },
+          required: ["action"]
+        }
+      }
+    },
+    {
+      type: "function",
+      function: {
+        name: "get_youtube_transcript",
+        description: "Extract the captions/transcript and video metadata from a YouTube video tab for instant summarization or Q&A.",
+        parameters: {
+          type: "object",
+          properties: {
+            tabIndex: { type: "integer", description: "Tab index (defaults to active tab)." },
+            lang: { type: "string", description: "Preferred caption language code (e.g. 'en', 'si')." }
+          }
+        }
+      }
+    },
+    {
+      type: "function",
+      function: {
+        name: "manage_bookmarks",
+        description: "Add a new browser bookmark or remove a bookmark by URL/guid.",
+        parameters: {
+          type: "object",
+          properties: {
+            action: { type: "string", enum: ["add", "remove"] },
+            url: { type: "string", description: "URL to bookmark (defaults to active tab for add)." },
+            title: { type: "string", description: "Bookmark title (defaults to active tab title)." },
+            guid: { type: "string", description: "Bookmark GUID (for remove)." }
+          },
+          required: ["action"]
         }
       }
     }
@@ -853,6 +902,14 @@
     return validHex(hex) && getLuminanceYiq(hex) >= 155;
   }
 
+  const AI_PERSONAS = {
+    balanced: { label: "Balanced Assistant", prompt: "" },
+    concise: { label: "Ultra Concise", prompt: "Be extremely brief and direct. Prefer short bullet points and 1-2 sentence answers." },
+    developer: { label: "Developer & Code", prompt: "Answer like a senior software engineer. Include clean, accurate code snippets, edge cases, and technical depth." },
+    sinhala: { label: "Sinhala / Sinhlish Friend", prompt: "Reply warmly and clearly in natural Sinhlish or Sinhala (keep technical terms in English where natural)." },
+    agent: { label: "Comet Web Agent", prompt: "Prioritize autonomous browser execution: plan steps with update_plan, batch page actions, verify state changes, and report crisp outcomes." }
+  };
+
   function getConfig() {
     const providerKey = getStrPref("provider", "deepseek");
     const preset = PROVIDERS[providerKey] || PROVIDERS.deepseek;
@@ -861,6 +918,7 @@
     // Keys are stored per provider so switching models never sends one provider's key to another.
     const apiKey = getStrPref(`apiKey.${providerKey}`, "").trim();
     const shortcut = getStrPref("shortcut", "Alt+Shift+K") || "Alt+Shift+K";
+    const voiceShortcut = getStrPref("voiceShortcut", "Alt+Shift+V") || "Alt+Shift+V";
     const confirmThreshold = Math.max(1, getIntPref("confirmThreshold", 3));
     const rawAccent = getStrPref("accent", ACCENT_PRESETS[1].hex);
     const accent = validHex(rawAccent) ? rawAccent.trim().toUpperCase() : ACCENT_PRESETS[1].hex;
@@ -877,10 +935,26 @@
     const sidebarDock = getBoolPref("sidebarDock", false);
     const pageAware = getBoolPref("pageAware", true);
     const voiceAutoSpeak = getBoolPref("voiceAutoSpeak", true);
+    const voiceSpeakAll = getBoolPref("voiceSpeakAll", false);
     const voiceName = getStrPref("voiceName", "Zephyr") || "Zephyr";
     const rawVoiceEngine = getStrPref("voiceEngine", "fast");
     const voiceEngine = rawVoiceEngine === "studio" ? "studio" : "fast";
-    return { providerKey, preset, baseUrl, model, fallbackModel, sidebarDock, pageAware, voiceAutoSpeak, voiceName, voiceEngine, apiKey, shortcut, confirmThreshold, accent, bgColor, fontSize, iconSize, uiSize, panelMove, webControl };
+    const voiceSilenceMs = Math.max(600, Math.min(2000, getIntPref("voiceSilenceMs", 950)));
+    const rawPersona = getStrPref("aiPersona", "balanced");
+    const aiPersona = AI_PERSONAS[rawPersona] ? rawPersona : "balanced";
+    const rawLang = getStrPref("responseLang", "auto");
+    const responseLang = ["auto", "en", "si", "sinhlish"].includes(rawLang) ? rawLang : "auto";
+    const rawTemp = parseFloat(getStrPref("temperature", "0.3"));
+    const temperature = Number.isFinite(rawTemp) ? Math.max(0, Math.min(1, rawTemp)) : 0.3;
+    const maxAgentSteps = Math.max(15, Math.min(60, getIntPref("maxAgentSteps", 40)));
+    const customInstructions = getStrPref("customInstructions", "").trim();
+    const showSidebarController = getBoolPref("showSidebarController", true);
+    return {
+      providerKey, preset, baseUrl, model, fallbackModel, sidebarDock, pageAware,
+      voiceAutoSpeak, voiceSpeakAll, voiceName, voiceEngine, voiceSilenceMs, voiceShortcut,
+      aiPersona, responseLang, temperature, maxAgentSteps, customInstructions, showSidebarController,
+      apiKey, shortcut, confirmThreshold, accent, bgColor, fontSize, iconSize, uiSize, panelMove, webControl
+    };
   }
 
   const DEFAULT_SIDEBAR_ACTIONS = ["summarize", "sleep", "split", "settings"];
@@ -970,6 +1044,141 @@
 
   function clearAuditLog() {
     setStrPref("auditLog", "[]");
+  }
+
+  const MAX_USER_MEMORIES = 30;
+
+  function getUserMemory() {
+    try {
+      const parsed = JSON.parse(getStrPref("userMemoryJson", "[]"));
+      return Array.isArray(parsed) ? parsed.map((s) => String(s || "").trim()).filter(Boolean) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveUserMemory(list) {
+    const clean = [...new Set((list || []).map((s) => String(s || "").trim().slice(0, 180)).filter(Boolean))];
+    setStrPref("userMemoryJson", JSON.stringify(clean.slice(0, MAX_USER_MEMORIES)));
+  }
+
+  function buildSystemPrompt(cfg, voiceMode = false) {
+    const parts = [SYSTEM_PROMPT];
+    const persona = AI_PERSONAS[cfg?.aiPersona];
+    if (persona?.prompt) parts.push(`Persona Style: ${persona.prompt}`);
+    if (cfg?.responseLang && cfg.responseLang !== "auto") {
+      const map = { en: "English", si: "Sinhala (සිංහල)", sinhlish: "Sinhlish (Sinhala written in Latin letters)" };
+      parts.push(`Preferred Reply Language: Always reply in ${map[cfg.responseLang] || cfg.responseLang} unless explicitly asked otherwise.`);
+    }
+    if (cfg?.customInstructions) {
+      parts.push(`[User Custom Instructions]\n${cfg.customInstructions.slice(0, 1200)}`);
+    }
+    const memories = getUserMemory();
+    if (memories.length) {
+      parts.push(`[User Personal Memory]\n${memories.map((m, i) => `${i + 1}. ${m}`).join("\n")}`);
+    }
+    if (voiceMode) {
+      parts.push("[Voice Mode] The user spoke this request aloud. Reply in 1-3 crisp, natural spoken sentences without heavy Markdown tables unless explicitly requested.");
+    }
+    return parts.join("\n\n");
+  }
+
+  function parseYoutubeCaptionsText(rawBody) {
+    const raw = String(rawBody || "").trim();
+    if (!raw) return "";
+    // JSON3 format (fmt=json3)
+    if (raw.startsWith("{")) {
+      try {
+        const data = JSON.parse(raw);
+        const events = Array.isArray(data?.events) ? data.events : [];
+        const lines = [];
+        for (const ev of events) {
+          if (!Array.isArray(ev?.segs)) continue;
+          const text = ev.segs.map((s) => s?.utf8 || "").join("").replace(/\s+/g, " ").trim();
+          if (text) lines.push(text);
+        }
+        return lines.join(" ").replace(/\s+/g, " ").trim();
+      } catch {}
+    }
+    // XML timedtext format (<text start="...">...</text>)
+    const decoded = raw
+      .replace(/<\/text>/gi, " ")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/&amp;/g, "&")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, "\"")
+      .replace(/&#39;|&apos;/g, "'")
+      .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+      .replace(/\s+/g, " ")
+      .trim();
+    return decoded;
+  }
+
+  function buildSafeSettingsBackup(cfg, extras = {}) {
+    // Intentionally excludes apiKey.* so exported backups never leak secrets!
+    const safe = {
+      schema: "zen-ai-commander-backup-v1",
+      exportedAt: new Date().toISOString(),
+      settings: {
+        provider: cfg.providerKey,
+        baseUrl: cfg.baseUrl,
+        model: cfg.model,
+        fallbackModel: cfg.fallbackModel,
+        shortcut: cfg.shortcut,
+        voiceShortcut: cfg.voiceShortcut,
+        confirmThreshold: cfg.confirmThreshold,
+        accent: cfg.accent,
+        bgColor: cfg.bgColor,
+        fontSize: cfg.fontSize,
+        iconSize: cfg.iconSize,
+        uiSize: cfg.uiSize,
+        panelMove: cfg.panelMove,
+        sidebarDock: cfg.sidebarDock,
+        showSidebarController: cfg.showSidebarController,
+        pageAware: cfg.pageAware,
+        webControl: cfg.webControl,
+        voiceAutoSpeak: cfg.voiceAutoSpeak,
+        voiceSpeakAll: cfg.voiceSpeakAll,
+        voiceName: cfg.voiceName,
+        voiceEngine: cfg.voiceEngine,
+        voiceSilenceMs: cfg.voiceSilenceMs,
+        aiPersona: cfg.aiPersona,
+        responseLang: cfg.responseLang,
+        temperature: cfg.temperature,
+        maxAgentSteps: cfg.maxAgentSteps,
+        customInstructions: cfg.customInstructions
+      },
+      sidebarActions: extras.sidebarActions || getSidebarQuickActionIds(),
+      customCommands: extras.customCommands || getCustomCommands(),
+      blockedHosts: extras.blockedHosts || getBlockedHosts(),
+      userMemory: extras.userMemory || getUserMemory()
+    };
+    return safe;
+  }
+
+  function applySettingsBackup(obj) {
+    if (!obj || typeof obj !== "object" || !obj.settings) {
+      throw new Error("Invalid Zen AI Commander backup file.");
+    }
+    const s = obj.settings;
+    const strKeys = ["provider", "baseUrl", "model", "fallbackModel", "shortcut", "voiceShortcut", "accent", "bgColor", "uiSize", "panelMove", "voiceName", "voiceEngine", "aiPersona", "responseLang", "customInstructions"];
+    for (const k of strKeys) {
+      if (typeof s[k] === "string") setStrPref(k, s[k]);
+    }
+    if (Number.isFinite(Number(s.temperature))) setStrPref("temperature", String(Math.max(0, Math.min(1, Number(s.temperature)))));
+    const intKeys = ["confirmThreshold", "fontSize", "iconSize", "voiceSilenceMs", "maxAgentSteps"];
+    for (const k of intKeys) {
+      if (Number.isFinite(Number(s[k]))) setIntPref(k, Number(s[k]));
+    }
+    const boolKeys = ["sidebarDock", "showSidebarController", "pageAware", "webControl", "voiceAutoSpeak", "voiceSpeakAll"];
+    for (const k of boolKeys) {
+      if (typeof s[k] === "boolean") setBoolPref(k, s[k]);
+    }
+    if (Array.isArray(obj.sidebarActions)) saveSidebarQuickActionIds(obj.sidebarActions);
+    if (Array.isArray(obj.customCommands)) saveCustomCommands(obj.customCommands);
+    if (Array.isArray(obj.blockedHosts)) saveBlockedHosts(obj.blockedHosts);
+    if (Array.isArray(obj.userMemory)) saveUserMemory(obj.userMemory);
   }
 
   function supportsVision(cfg) {
@@ -1789,6 +1998,67 @@
           const old = doc.getElementById("zac-som-overlay");
           if (old) old.remove();
           send({ ok: true, cleared: true });
+          return;
+        }
+
+        if (req.mode === "yt_transcript") {
+          let pr = null;
+          try {
+            pr = (win.wrappedJSObject && win.wrappedJSObject.ytInitialPlayerResponse) || win.ytInitialPlayerResponse || null;
+          } catch {}
+          if (!pr) {
+            try {
+              const scripts = Array.from(doc.querySelectorAll("script"));
+              for (const s of scripts) {
+                const txt = s.textContent || "";
+                const idx = txt.indexOf("ytInitialPlayerResponse");
+                if (idx === -1) continue;
+                const eq = txt.indexOf("{", idx);
+                if (eq === -1) continue;
+                // Extract balanced JSON object safely
+                let depth = 0;
+                let inStr = false;
+                let esc = false;
+                let end = -1;
+                for (let i = eq; i < Math.min(txt.length, eq + 350000); i++) {
+                  const ch = txt[i];
+                  if (inStr) {
+                    if (esc) esc = false;
+                    else if (ch === "\\\\") esc = true;
+                    else if (ch === "\\"") inStr = false;
+                  } else {
+                    if (ch === "\\"") inStr = true;
+                    else if (ch === "{") depth++;
+                    else if (ch === "}") {
+                      depth--;
+                      if (depth === 0) { end = i + 1; break; }
+                    }
+                  }
+                }
+                if (end > eq) {
+                  pr = JSON.parse(txt.slice(eq, end));
+                  break;
+                }
+              }
+            } catch {}
+          }
+          const vd = (pr && pr.videoDetails) || {};
+          const rawTracks = (pr && pr.captions && pr.captions.playerCaptionsTracklistRenderer && pr.captions.playerCaptionsTracklistRenderer.captionTracks) || [];
+          const tracks = Array.from(rawTracks || []).slice(0, 12).map((t) => ({
+            lang: String(t.languageCode || ""),
+            name: String((t.name && (t.name.simpleText || (t.name.runs && t.name.runs[0] && t.name.runs[0].text))) || t.languageCode || ""),
+            baseUrl: String(t.baseUrl || ""),
+            kind: String(t.kind || "")
+          })).filter((t) => t.baseUrl);
+          send({
+            ok: true,
+            title: String(vd.title || doc.title || "").trim(),
+            author: String(vd.author || "").trim(),
+            lengthSeconds: Number(vd.lengthSeconds || 0),
+            shortDescription: String(vd.shortDescription || "").slice(0, 1800),
+            url: String(win.location && win.location.href || ""),
+            tracks
+          });
           return;
         }
 
@@ -2827,6 +3097,9 @@
       case "list_downloads": return "Checking browser downloads…";
       case "web_search": return `Searching ${args.engine === "wikipedia" ? "Wikipedia" : "the web"} for "${args.query || ""}"…`;
       case "update_plan": return `Updating plan (${Array.isArray(args.steps) ? args.steps.filter((s) => s.status === "done").length : 0}/${Array.isArray(args.steps) ? args.steps.length : 0} done)…`;
+      case "save_memory": return args.action === "remove" ? "Updating personal memory…" : "Saving to personal memory…";
+      case "get_youtube_transcript": return "Reading YouTube video transcript…";
+      case "manage_bookmarks": return args.action === "remove" ? "Removing bookmark…" : "Saving bookmark…";
       case "read_tab_content": return "Reading page content…";
       case "read_folder_content": return `Reading folder "${args.folderName || "active"}"…`;
       case "inspect_page": return "Inspecting webpage elements…";
@@ -4018,6 +4291,121 @@
       };
     }
 
+    if (name === "save_memory") {
+      const action = String(args.action || "list").toLowerCase();
+      const fact = String(args.fact || "").trim();
+      const cur = getUserMemory();
+      if (action === "list") {
+        return { summary: `Loaded ${cur.length} memory item${cur.length === 1 ? "" : "s"}`, status: "done", payload: { ok: true, memories: cur } };
+      }
+      if (action === "add") {
+        if (!fact) return { summary: "Missing fact", status: "error", payload: { ok: false, code: "INVALID_ARGS", error: "fact is required." } };
+        saveUserMemory([fact, ...cur]);
+        return { summary: `Remembered: "${fact.slice(0, 38)}"`, status: "done", payload: { ok: true, added: fact, count: getUserMemory().length } };
+      }
+      if (action === "remove") {
+        const needle = fact.toLowerCase();
+        const next = cur.filter((m) => !m.toLowerCase().includes(needle));
+        saveUserMemory(next);
+        return { summary: `Removed ${cur.length - next.length} memory item(s)`, status: "done", payload: { ok: true, removed: cur.length - next.length, memories: next } };
+      }
+      return { summary: `Unsupported memory action: ${action}`, status: "error", payload: { ok: false, code: "INVALID_ARGS", error: `Unsupported action: ${action}` } };
+    }
+
+    if (name === "get_youtube_transcript") {
+      const tab = Number.isInteger(args.tabIndex) ? tabs[args.tabIndex] : gBrowser.selectedTab;
+      if (!tab) return { summary: "Tab not found", status: "error", payload: { ok: false, code: "TAB_NOT_FOUND", error: "Tab index not found." } };
+      const res = await runPageAgent(tab, { mode: "yt_transcript" });
+      if (!res?.ok) {
+        return { summary: "Transcript unavailable", status: "error", payload: res || { ok: false, error: "Could not read YouTube player data." } };
+      }
+      const tracks = Array.isArray(res.tracks) ? res.tracks : [];
+      const wantLang = String(args.lang || "").trim().toLowerCase();
+      const pick = (wantLang && tracks.find((t) => t.lang.toLowerCase().startsWith(wantLang)))
+        || tracks.find((t) => t.lang.toLowerCase().startsWith("en") && t.kind !== "asr")
+        || tracks.find((t) => t.lang.toLowerCase().startsWith("en"))
+        || tracks[0]
+        || null;
+      let transcript = "";
+      if (pick?.baseUrl) {
+        try {
+          const capUrl = pick.baseUrl.includes("fmt=") ? pick.baseUrl : `${pick.baseUrl}&fmt=json3`;
+          const r = await fetch(capUrl);
+          if (r.ok) transcript = parseYoutubeCaptionsText(await r.text());
+        } catch {}
+      }
+      addSource?.({ title: res.title || tab.label, url: res.url });
+      if (!transcript) {
+        return {
+          summary: `Read video metadata (no captions available)`,
+          status: "done",
+          payload: { ok: true, title: res.title, author: res.author, lengthSeconds: res.lengthSeconds, shortDescription: res.shortDescription, hasCaptions: false }
+        };
+      }
+      return {
+        summary: `Read YT transcript (${(transcript.length / 1000).toFixed(1)}k chars · ${pick.lang})`,
+        status: "done",
+        payload: {
+          ok: true,
+          title: res.title,
+          author: res.author,
+          lengthSeconds: res.lengthSeconds,
+          language: pick.lang,
+          hasCaptions: true,
+          transcript: transcript.slice(0, 18000)
+        }
+      };
+    }
+
+    if (name === "manage_bookmarks") {
+      const action = String(args.action || "add").toLowerCase();
+      if (action === "add") {
+        const activeTab = gBrowser.selectedTab;
+        const url = String(args.url || activeTab?.linkedBrowser?.currentURI?.spec || "").trim();
+        const title = String(args.title || activeTab?.label || url).trim();
+        if (!/^https?:\/\//i.test(url)) {
+          return { summary: "Invalid bookmark URL", status: "error", payload: { ok: false, code: "INVALID_ARGS", error: "Provide an http/https URL." } };
+        }
+        try {
+          const bm = await PlacesUtils.bookmarks.insert({
+            parentGuid: PlacesUtils.bookmarks.toolbarGuid,
+            url,
+            title
+          });
+          showToast(`Bookmarked "${title.slice(0, 32)}"`);
+          return { summary: `Bookmarked "${title.slice(0, 32)}"`, status: "done", payload: { ok: true, guid: bm.guid, title: bm.title, url } };
+        } catch (err) {
+          return { summary: "Bookmark failed", status: "error", payload: { ok: false, error: err?.message || String(err) } };
+        }
+      }
+      if (action === "remove") {
+        const guid = String(args.guid || "").trim();
+        const url = String(args.url || "").trim();
+        const approved = await requestConfirm(
+          "Remove bookmark?",
+          `Bookmark: ${guid || url}`,
+          "Remove",
+          true
+        );
+        if (!approved) return { summary: "Bookmark removal denied", status: "cancelled", payload: { ok: false, code: "PERMISSION_DENIED", cancelled: true } };
+        try {
+          if (guid) {
+            await PlacesUtils.bookmarks.remove(guid);
+          } else if (url) {
+            const found = await PlacesUtils.bookmarks.fetch({ url });
+            if (!found) return { summary: "Bookmark not found", status: "error", payload: { ok: false, error: "Bookmark not found." } };
+            await PlacesUtils.bookmarks.remove(found.guid);
+          } else {
+            return { summary: "Provide guid or url", status: "error", payload: { ok: false, code: "INVALID_ARGS", error: "guid or url is required." } };
+          }
+          return { summary: "Bookmark removed", status: "done", payload: { ok: true } };
+        } catch (err) {
+          return { summary: "Bookmark removal failed", status: "error", payload: { ok: false, error: err?.message || String(err) } };
+        }
+      }
+      return { summary: `Unsupported bookmark action: ${action}`, status: "error", payload: { ok: false, code: "INVALID_ARGS", error: `Unsupported action: ${action}` } };
+    }
+
     return { summary: `Unknown tool: ${name}`, status: "error", payload: { ok: false, code: "UNKNOWN_TOOL", error: `Unknown tool: ${name}` } };
   }
 
@@ -4069,7 +4457,7 @@
       messages,
       tools: activeTools,
       tool_choice: "auto",
-      temperature: 0.3,
+      temperature: Number.isFinite(config.temperature) ? config.temperature : 0.3,
       stream: true
     };
 
@@ -4291,10 +4679,24 @@
   let fabVoiceStage;
   let fabVoiceOrb;
   let fabVoiceCaption;
+  let fabLiveCallBtn;
   let composerMicBtn;
   let voiceReplyBtn;
   let voiceSelect;
   let voiceEngineSelect;
+  let voiceShortcutInput;
+  let voiceSilenceInput;
+  let voiceSilenceVal;
+  let voiceSpeakModeSelect;
+  let personaSelect;
+  let langSelect;
+  let tempInput;
+  let tempVal;
+  let maxStepsInput;
+  let customInstInput;
+  let memoryListEl;
+  let dockDefaultSelect;
+  let showSidebarCtrlSelect;
 
   // Runtime State
   let conversation = [];
@@ -4316,6 +4718,13 @@
   let voicePlaySource = null;
   let voicePlayAudioEl = null;
   let voicePlayRafId = null;
+  let liveWs = null;
+  let liveMicStream = null;
+  let liveAudioCtx = null;
+  let liveProcessor = null;
+  let liveNextPlayTime = 0;
+  let livePlayCtx = null;
+  let activeStreamSpeaker = null;
 
   const VOICE_PRESETS = [
     { id: "Zephyr", label: "Zephyr (Bright & Clear)" },
@@ -5244,7 +5653,8 @@
       else if (voiceState === "listening") fabVoiceCaption.textContent = "Listening… speak now";
       else if (voiceState === "transcribing") fabVoiceCaption.textContent = "Understanding voice…";
       else if (voiceState === "speaking") fabVoiceCaption.textContent = "Speaking reply… (click orb to stop)";
-      else fabVoiceCaption.textContent = "Click mic to talk";
+      else if (voiceState === "live") fabVoiceCaption.textContent = "Live Call · Speak naturally";
+      else fabVoiceCaption.textContent = "Click orb or mic to talk";
     }
     if (voiceState === "listening") {
       setFabStatus("Listening…");
@@ -5252,6 +5662,8 @@
       setFabStatus("Transcribing…");
     } else if (voiceState === "speaking") {
       setFabStatus("Speaking…");
+    } else if (voiceState === "live") {
+      setFabStatus("Live Call…");
     } else {
       updateOrbAudioReactive(0);
       if (!isBusy) updateSidebarControllerIdle();
@@ -5300,8 +5712,310 @@
     if (voiceState === "speaking") setVoiceState("idle");
   }
 
+  function stopGeminiLiveCall() {
+    if (liveWs) {
+      try { liveWs.close(); } catch {}
+      liveWs = null;
+    }
+    if (liveProcessor) {
+      try { liveProcessor.disconnect(); } catch {}
+      liveProcessor = null;
+    }
+    if (liveMicStream) {
+      try { liveMicStream.getTracks().forEach((t) => t.stop()); } catch {}
+      liveMicStream = null;
+    }
+    if (liveAudioCtx) {
+      try { liveAudioCtx.close(); } catch {}
+      liveAudioCtx = null;
+    }
+    if (livePlayCtx) {
+      try { livePlayCtx.close(); } catch {}
+      livePlayCtx = null;
+    }
+    liveNextPlayTime = 0;
+    if (fabLiveCallBtn) {
+      fabLiveCallBtn.classList.remove("active");
+      fabLiveCallBtn.textContent = "Live Call";
+    }
+    if (voiceState === "live") setVoiceState("idle");
+  }
+
+  function float32ToPcm16Downsample(float32, inRate, outRate = 16000) {
+    if (!float32 || !float32.length) return new Uint8Array(0);
+    const ratio = inRate / outRate;
+    const outLen = Math.max(1, Math.floor(float32.length / ratio));
+    const buf = new ArrayBuffer(outLen * 2);
+    const view = new DataView(buf);
+    for (let i = 0; i < outLen; i++) {
+      const idx = Math.min(float32.length - 1, Math.floor(i * ratio));
+      const s = Math.max(-1, Math.min(1, float32[idx]));
+      view.setInt16(i * 2, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+    }
+    return new Uint8Array(buf);
+  }
+
+  function uint8ToBase64(bytes) {
+    let bin = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return btoa(bin);
+  }
+
+  async function toggleGeminiLiveCall() {
+    if (liveWs || voiceState === "live") {
+      stopGeminiLiveCall();
+      showToast("Ended Live Voice Call");
+      return;
+    }
+    const geminiKey = getStrPref("apiKey.gemini", "").trim();
+    if (!geminiKey) {
+      setViewMode("settings");
+      showToast("Add a free Gemini API key for Live Call", "warn");
+      return;
+    }
+    stopVoiceAll();
+    ensureFloatingFab();
+
+    try {
+      liveMicStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (err) {
+      showToast(`Mic permission denied: ${err?.message || "check mic"}`, "warn");
+      return;
+    }
+
+    const cfg = getConfig();
+    const liveModels = [
+      "models/gemini-2.5-flash-native-audio-preview-12-2025",
+      "models/gemini-2.0-flash-live-001"
+    ];
+    let attempt = 0;
+
+    const connectAttempt = () => {
+      if (!liveMicStream || attempt >= liveModels.length) {
+        stopGeminiLiveCall();
+        showToast("Gemini Live unavailable on this key — use regular Mic instead", "warn");
+        return;
+      }
+      const modelName = liveModels[attempt++];
+      const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(geminiKey)}`;
+      const ws = new WebSocket(wsUrl);
+      liveWs = ws;
+      let setupAck = false;
+
+      if (fabLiveCallBtn) {
+        fabLiveCallBtn.classList.add("active");
+        fabLiveCallBtn.textContent = "End Live";
+      }
+      setVoiceState("live", "Connecting Live Call…");
+
+      ws.onopen = () => {
+        ws.send(JSON.stringify({
+          setup: {
+            model: modelName,
+            generationConfig: {
+              responseModalities: ["AUDIO"],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: { voiceName: cfg.voiceName || "Zephyr" }
+                }
+              }
+            },
+            systemInstruction: {
+              parts: [{ text: "You are Zen AI Commander in real-time voice call mode. Keep replies warm, clear, and concise in the user's language (English, Sinhala, or Sinhlish)." }]
+            }
+          }
+        }));
+      };
+
+      ws.onmessage = async (ev) => {
+        let msg;
+        try {
+          const raw = typeof ev.data === "string" ? ev.data : await ev.data.text();
+          msg = JSON.parse(raw);
+        } catch {
+          return;
+        }
+        if (msg.setupComplete) {
+          setupAck = true;
+          setVoiceState("live", "Live Call · Speak naturally");
+          try {
+            const AC = window.AudioContext || window.webkitAudioContext;
+            liveAudioCtx = new AC();
+            livePlayCtx = new AC({ sampleRate: 24000 });
+            liveNextPlayTime = 0;
+            const src = liveAudioCtx.createMediaStreamSource(liveMicStream);
+            const proc = liveAudioCtx.createScriptProcessor(4096, 1, 1);
+            liveProcessor = proc;
+            proc.onaudioprocess = (e) => {
+              if (!liveWs || liveWs.readyState !== WebSocket.OPEN) return;
+              const ch = e.inputBuffer.getChannelData(0);
+              let sum = 0;
+              for (let i = 0; i < ch.length; i++) sum += ch[i] * ch[i];
+              const norm = Math.min(1, Math.sqrt(sum / ch.length) * 5.2);
+              updateOrbAudioReactive(norm);
+              const pcm = float32ToPcm16Downsample(ch, liveAudioCtx.sampleRate, 16000);
+              liveWs.send(JSON.stringify({
+                realtimeInput: {
+                  mediaChunks: [{ mimeType: "audio/pcm;rate=16000", data: uint8ToBase64(pcm) }]
+                }
+              }));
+            };
+            src.connect(proc);
+            proc.connect(liveAudioCtx.destination);
+          } catch {}
+          return;
+        }
+
+        const parts = msg?.serverContent?.modelTurn?.parts || [];
+        for (const p of parts) {
+          const inline = p?.inlineData || p?.inline_data;
+          if (!inline?.data || !livePlayCtx) continue;
+          try {
+            const raw = base64ToUint8Array(inline.data);
+            const samples = new Float32Array(raw.byteLength / 2);
+            const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+            let sum = 0;
+            for (let i = 0; i < samples.length; i++) {
+              const v = view.getInt16(i * 2, true) / 32768;
+              samples[i] = v;
+              sum += v * v;
+            }
+            updateOrbAudioReactive(Math.min(1, Math.sqrt(sum / Math.max(1, samples.length)) * 4.5));
+            const audioBuf = livePlayCtx.createBuffer(1, samples.length, 24000);
+            audioBuf.copyToChannel(samples, 0);
+            const src = livePlayCtx.createBufferSource();
+            src.buffer = audioBuf;
+            src.connect(livePlayCtx.destination);
+            const now = livePlayCtx.currentTime;
+            if (liveNextPlayTime < now) liveNextPlayTime = now + 0.03;
+            src.start(liveNextPlayTime);
+            liveNextPlayTime += audioBuf.duration;
+          } catch {}
+        }
+      };
+
+      ws.onerror = () => {};
+      ws.onclose = () => {
+        if (liveWs !== ws) return;
+        liveWs = null;
+        if (!setupAck && attempt < liveModels.length) {
+          connectAttempt();
+        } else {
+          stopGeminiLiveCall();
+        }
+      };
+    };
+
+    connectAttempt();
+  }
+
+  function extractReadySentences(fullMarkdown, consumedLen = 0) {
+    const clean = stripMarkdownForSpeech(fullMarkdown);
+    if (clean.length <= consumedLen) return { sentences: [], nextIndex: consumedLen };
+    const tail = clean.slice(consumedLen);
+    const sentences = [];
+    let offset = 0;
+    const re = /[.!?]+(?:\s+|$)|\n+/g;
+    let m;
+    while ((m = re.exec(tail)) !== null) {
+      const end = m.index + m[0].length;
+      const seg = tail.slice(offset, end).trim();
+      if (seg.length >= 20) {
+        sentences.push(seg.slice(0, 170));
+        offset = end;
+      }
+    }
+    return { sentences, nextIndex: consumedLen + offset };
+  }
+
+  function createStreamingSpeaker(cfg) {
+    stopSpeaking();
+    const abort = new AbortController();
+    voiceSpeakAbort = abort;
+    let consumed = 0;
+    let totalQueued = 0;
+    const maxSentences = 4;
+    const fetchQueue = [];
+    let pumpRunning = false;
+    let flushed = false;
+
+    const fetchSentenceBlob = (sentence) => {
+      if (cfg.voiceEngine === "studio") {
+        return synthesizeGeminiTtsBlob(sentence, cfg.voiceName, abort.signal)
+          .then((b) => b || synthesizeFreeGoogleTtsChunk(sentence, abort.signal))
+          .catch(() => synthesizeFreeGoogleTtsChunk(sentence, abort.signal).catch(() => null));
+      }
+      return synthesizeFreeGoogleTtsChunk(sentence, abort.signal)
+        .then((b) => b || synthesizeGeminiTtsBlob(sentence, cfg.voiceName, abort.signal))
+        .catch(() => null);
+    };
+
+    const runPump = async () => {
+      if (pumpRunning) return;
+      pumpRunning = true;
+      try {
+        while (fetchQueue.length > 0 && !abort.signal.aborted) {
+          const item = fetchQueue.shift();
+          const blob = await item.promise;
+          if (abort.signal.aborted) break;
+          if (blob) {
+            await playAudioBlobWithOrb(blob, item.text.slice(0, 44), abort.signal);
+          }
+        }
+      } finally {
+        pumpRunning = false;
+        if (flushed && !fetchQueue.length && !abort.signal.aborted && voiceState === "speaking") {
+          setVoiceState("idle");
+        }
+      }
+    };
+
+    const enqueue = (sentence) => {
+      const s = String(sentence || "").trim();
+      if (!s || totalQueued >= maxSentences || abort.signal.aborted) return;
+      totalQueued++;
+      fetchQueue.push({ text: s, promise: fetchSentenceBlob(s) });
+      runPump();
+    };
+
+    return {
+      pushMarkdown(fullText) {
+        if (abort.signal.aborted || totalQueued >= maxSentences) return;
+        const { sentences, nextIndex } = extractReadySentences(fullText, consumed);
+        if (sentences.length) {
+          consumed = nextIndex;
+          for (const s of sentences) enqueue(s);
+        }
+      },
+      flush(finalText) {
+        flushed = true;
+        if (abort.signal.aborted) return;
+        const clean = stripMarkdownForSpeech(finalText);
+        const rem = clean.slice(consumed).trim();
+        if (rem && totalQueued < maxSentences) {
+          for (const ch of splitSpeechChunks(rem, 155, maxSentences - totalQueued)) {
+            enqueue(ch);
+          }
+        } else if (!pumpRunning && !fetchQueue.length && voiceState === "speaking") {
+          setVoiceState("idle");
+        }
+      },
+      cancel() {
+        try { abort.abort(); } catch {}
+      }
+    };
+  }
+
   function stopVoiceAll() {
     voiceCancelFlag = true;
+    stopGeminiLiveCall();
+    if (activeStreamSpeaker) {
+      try { activeStreamSpeaker.cancel(); } catch {}
+      activeStreamSpeaker = null;
+    }
     if (voiceSpeechRec) {
       try { voiceSpeechRec.abort(); } catch {}
       voiceSpeechRec = null;
@@ -5820,8 +6534,9 @@
             heardSpeech = true;
             lastLoudAt = now;
           }
-          // Auto-stop after 0.95s of silence once speech was heard (low latency), or max 18s
-          if ((heardSpeech && (now - lastLoudAt) > 950) || (now - startedAt) > 18000) {
+          // Auto-stop after configured silence duration once speech was heard, or max 18s
+          const silenceLimit = getConfig().voiceSilenceMs || 950;
+          if ((heardSpeech && (now - lastLoudAt) > silenceLimit) || (now - startedAt) > 18000) {
             if (voiceRecorder && voiceRecorder.state !== "inactive") {
               try { voiceRecorder.stop(); } catch {}
             }
@@ -5977,6 +6692,7 @@
       id: FAB_ID,
       class: `zac-fab ${mount.docked ? "zac-sidebar-docked" : "zac-fab-floating"}`
     });
+    if (!getConfig().showSidebarController) fabWrap.style.display = "none";
 
     const card = make("div", { class: "zac-sc-card" });
 
@@ -6026,7 +6742,13 @@
       toggleVoiceInput();
     }, { signal: instanceAbort.signal });
     fabVoiceCaption = make("div", { class: "zac-voice-caption", text: "Click orb or mic to talk" });
-    fabVoiceStage.append(fabVoiceOrb, fabVoiceCaption);
+    fabLiveCallBtn = make("button", { class: "zac-live-call-btn", type: "button", title: "Real-time Gemini Live WebSocket Voice Call" });
+    fabLiveCallBtn.textContent = "Live Call";
+    fabLiveCallBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      toggleGeminiLiveCall();
+    }, { signal: instanceAbort.signal });
+    fabVoiceStage.append(fabVoiceOrb, fabVoiceCaption, fabLiveCallBtn);
 
     expandInner.append(fabVoiceStage, head, progressTrack);
     expandWrap.append(expandInner);
@@ -6680,9 +7402,14 @@
     activeAbort = new AbortController();
     setBusy(true);
 
+    const shouldSpeak = Boolean((voiceTriggeredTurn && config.voiceAutoSpeak) || (config.voiceAutoSpeak && config.voiceSpeakAll));
+    const isVoiceTurn = Boolean(voiceTriggeredTurn);
+    voiceTriggeredTurn = false;
+    activeStreamSpeaker = shouldSpeak ? createStreamingSpeaker(config) : null;
+
     try {
       const workingMessages = [
-        { role: "system", content: SYSTEM_PROMPT },
+        { role: "system", content: buildSystemPrompt(config, isVoiceTurn) },
         { role: "system", content: buildContextSnapshotMessage() },
         ...conversation
       ];
@@ -6691,7 +7418,7 @@
       let activeConfig = config;
       let lastActionSig = "";
       let repeatNoOpCount = 0;
-      const maxRounds = config.webControl ? MAX_WEB_TOOL_ROUNDS : MAX_TOOL_ROUNDS;
+      const maxRounds = config.webControl ? (config.maxAgentSteps || MAX_WEB_TOOL_ROUNDS) : MAX_TOOL_ROUNDS;
 
       for (let round = 0; round < maxRounds; round++) {
         await waitIfPaused();
@@ -6707,7 +7434,7 @@
           assistantMsg = await streamChatWithFallback(reqMessages, activeConfig, activeAbort.signal, {
             onFallback(fbModel, status) {
               activeConfig = { ...activeConfig, model: fbModel };
-              showToast(`Rate limit (${status}) — switched to ${fbModel}`, "warn");
+              showToast(`Switched to ${fbModel} (${status})`, "warn");
               setFabStatus(`Fallback: ${fbModel}`);
             },
             onReasoning(rText) {
@@ -6715,6 +7442,9 @@
             },
             onContent(cText) {
               latestContent = cText;
+              if (activeStreamSpeaker && !roundDone) {
+                activeStreamSpeaker.pushMarkdown(cText);
+              }
               if (!renderScheduled && !roundDone) {
                 renderScheduled = true;
                 rafId = requestAnimationFrame(() => {
@@ -6827,10 +7557,10 @@
       if (!isCommanderOpen()) hasUnreadDone = true;
       uiTurn.setContent(finalText, false);
       updateContextIndicator();
-      if (voiceTriggeredTurn && getConfig().voiceAutoSpeak) {
-        speakVoiceReply(finalText);
+      if (activeStreamSpeaker) {
+        activeStreamSpeaker.flush(finalText);
+        activeStreamSpeaker = null;
       }
-      voiceTriggeredTurn = false;
     } catch (err) {
       uiTurn.finishReasoning();
       if (err?.name === "AbortError") {
@@ -6877,20 +7607,35 @@
     if (iconSizeVal) iconSizeVal.textContent = `${cfg.iconSize}px`;
     if (voiceSelect) voiceSelect.value = cfg.voiceName || "Zephyr";
     if (voiceEngineSelect) voiceEngineSelect.value = cfg.voiceEngine || "fast";
+    if (voiceShortcutInput) voiceShortcutInput.value = cfg.voiceShortcut || "Alt+Shift+V";
+    if (voiceSilenceInput) voiceSilenceInput.value = String(cfg.voiceSilenceMs || 950);
+    if (voiceSilenceVal) voiceSilenceVal.textContent = `${cfg.voiceSilenceMs || 950}ms`;
+    if (voiceSpeakModeSelect) {
+      voiceSpeakModeSelect.value = !cfg.voiceAutoSpeak ? "off" : (cfg.voiceSpeakAll ? "all" : "voice");
+    }
+    if (personaSelect) personaSelect.value = cfg.aiPersona || "balanced";
+    if (langSelect) langSelect.value = cfg.responseLang || "auto";
+    if (tempInput) tempInput.value = String(cfg.temperature ?? 0.3);
+    if (tempVal) tempVal.textContent = Number(cfg.temperature ?? 0.3).toFixed(1);
+    if (maxStepsInput) maxStepsInput.value = String(cfg.maxAgentSteps || 40);
+    if (customInstInput) customInstInput.value = cfg.customInstructions || "";
+    if (dockDefaultSelect) dockDefaultSelect.value = cfg.sidebarDock ? "sidebar" : "popup";
+    if (showSidebarCtrlSelect) showSidebarCtrlSelect.value = cfg.showSidebarController ? "show" : "hide";
+    renderMemorySettings();
 
-    panel?.querySelectorAll(".zac-swatch[data-color]").forEach((sw) => {
+    shell?.querySelectorAll(".zac-swatch[data-color]").forEach((sw) => {
       sw.classList.toggle("selected", (sw.dataset.color || "").toUpperCase() === selectedAccent.toUpperCase());
     });
-    panel?.querySelectorAll(".zac-swatch[data-bg]").forEach((sw) => {
+    shell?.querySelectorAll(".zac-swatch[data-bg]").forEach((sw) => {
       sw.classList.toggle("selected", (sw.dataset.bg || "").toUpperCase() === selectedBg.toUpperCase());
     });
-    panel?.querySelectorAll(".zac-seg-btn[data-size]").forEach((btn) => {
+    shell?.querySelectorAll(".zac-seg-btn[data-size]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.size === selectedUiSize);
     });
-    panel?.querySelectorAll(".zac-seg-btn[data-move]").forEach((btn) => {
+    shell?.querySelectorAll(".zac-seg-btn[data-move]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.move === selectedPanelMove);
     });
-    panel?.querySelectorAll(".zac-seg-btn[data-web]").forEach((btn) => {
+    shell?.querySelectorAll(".zac-seg-btn[data-web]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.web === (selectedWebControl ? "on" : "off"));
     });
     if (sidebarActionSelects.length === 4) {
@@ -7008,6 +7753,28 @@
       setTimeout(() => modelSearchInput.focus(), 0);
     }
     renderModelDropdown(initialQuery);
+  }
+
+  function renderMemorySettings() {
+    if (!memoryListEl) return;
+    memoryListEl.replaceChildren();
+    const list = getUserMemory();
+    if (!list.length) {
+      memoryListEl.append(make("div", { class: "zac-custom-empty", text: "No saved memories yet. Say 'Remember ...' or add below." }));
+      return;
+    }
+    for (const fact of list) {
+      const chip = make("span", { class: "zac-site-chip zac-site-approved" });
+      chip.append(make("span", { text: fact.slice(0, 64) }));
+      const rm = make("button", { class: "zac-chip-rm", type: "button", title: "Forget" });
+      rm.append(icon("close", 10));
+      rm.addEventListener("click", () => {
+        saveUserMemory(getUserMemory().filter((m) => m !== fact));
+        renderMemorySettings();
+      });
+      chip.append(rm);
+      memoryListEl.append(chip);
+    }
   }
 
   function renderSitePermissionsSettings() {
@@ -7170,6 +7937,31 @@
     setBoolPref("webControl", Boolean(selectedWebControl));
     if (voiceSelect) setStrPref("voiceName", voiceSelect.value || "Zephyr");
     if (voiceEngineSelect) setStrPref("voiceEngine", voiceEngineSelect.value === "studio" ? "studio" : "fast");
+    if (voiceShortcutInput) setStrPref("voiceShortcut", voiceShortcutInput.value.trim() || "Alt+Shift+V");
+    if (voiceSilenceInput) setIntPref("voiceSilenceMs", Math.max(600, Math.min(2000, Number(voiceSilenceInput.value) || 950)));
+    if (voiceSpeakModeSelect) {
+      const vm = voiceSpeakModeSelect.value;
+      setBoolPref("voiceAutoSpeak", vm !== "off");
+      setBoolPref("voiceSpeakAll", vm === "all");
+      if (voiceReplyBtn) {
+        voiceReplyBtn.classList.toggle("active", vm !== "off");
+        voiceReplyBtn.replaceChildren(icon(vm !== "off" ? "volume" : "volumeOff", 12));
+      }
+    }
+    if (personaSelect) setStrPref("aiPersona", personaSelect.value || "balanced");
+    if (langSelect) setStrPref("responseLang", langSelect.value || "auto");
+    if (tempInput) setStrPref("temperature", String(Math.max(0, Math.min(1, parseFloat(tempInput.value) || 0.3))));
+    if (maxStepsInput) setIntPref("maxAgentSteps", Math.max(15, Math.min(60, Number(maxStepsInput.value) || 40)));
+    if (customInstInput) setStrPref("customInstructions", customInstInput.value.trim());
+    if (dockDefaultSelect) {
+      const wantDock = dockDefaultSelect.value === "sidebar";
+      if (wantDock !== getConfig().sidebarDock) setCommanderDockMode(wantDock, true);
+    }
+    if (showSidebarCtrlSelect) {
+      const showCtrl = showSidebarCtrlSelect.value !== "hide";
+      setBoolPref("showSidebarController", showCtrl);
+      if (fabWrap) fabWrap.style.display = showCtrl ? "" : "none";
+    }
     if (sidebarActionSelects.length === 4) {
       saveSidebarQuickActionIds(sidebarActionSelects.map((s) => s.value));
       renderSidebarQuickActions();
@@ -7226,6 +8018,40 @@
     newChatBtn.append(icon("plus", 13), make("span", { text: "New" }));
     newChatBtn.addEventListener("click", clearConversation);
 
+    const exportChatBtn = make("button", { class: "zac-icon-btn", type: "button", title: "Export chat as Markdown (Shift+Click copies)" });
+    exportChatBtn.append(icon("download", 13));
+    exportChatBtn.addEventListener("click", async (e) => {
+      if (!conversation.length) {
+        showToast("No conversation to export yet", "warn");
+        return;
+      }
+      const md = [
+        `# Zen AI Commander Chat (${new Date().toLocaleString()})`,
+        "",
+        ...conversation.map((m) => `### ${m.role === "assistant" ? "Zen AI" : "You"}\n\n${String(m.content || "").trim()}\n`)
+      ].join("\n");
+      if (e.shiftKey) {
+        try {
+          Cc["@mozilla.org/widget/clipboardhelper;1"].getService(Ci.nsIClipboardHelper).copyString(md);
+          showToast("Copied chat Markdown to clipboard");
+        } catch {}
+        return;
+      }
+      try {
+        const fp = Cc["@mozilla.org/filepicker;1"].createInstance(Ci.nsIFilePicker);
+        fp.init(window.browsingContext || window, "Export Chat as Markdown", Ci.nsIFilePicker.modeSave);
+        fp.defaultString = `zen-ai-chat-${new Date().toISOString().slice(0, 10)}.md`;
+        fp.appendFilters(Ci.nsIFilePicker.filterAll);
+        const picked = await new Promise((resolve) => fp.open((res) => resolve(res)));
+        if (picked === Ci.nsIFilePicker.returnOK || picked === Ci.nsIFilePicker.returnReplace) {
+          await IOUtils.writeUTF8(fp.file.path, md);
+          showToast(`Exported ${fp.file.leafName}`);
+        }
+      } catch (err) {
+        showToast(`Export failed: ${err?.message || err}`, "warn");
+      }
+    });
+
     const minBtn = make("button", { class: "zac-icon-btn", type: "button", title: "Minimize to corner button" });
     minBtn.append(icon("minus", 14));
     minBtn.addEventListener("click", () => minimizeToFab());
@@ -7254,7 +8080,7 @@
     closeBtn.append(icon("close", 14));
     closeBtn.addEventListener("click", () => closeCommander());
 
-    headerActions.append(newChatBtn, minBtn, dockBtn, gearBtn, closeBtn);
+    headerActions.append(newChatBtn, exportChatBtn, minBtn, dockBtn, gearBtn, closeBtn);
     const dragPill = make("div", { class: "zac-drag-pill", title: "Drag to move inside Zen · Double-click to center" });
     header.append(dragPill, brand, headerActions);
 
@@ -7693,7 +8519,7 @@
     voiceRow.append(voiceEngineSelect, voiceSelect, testVoiceBtn);
     voiceBlock.append(voiceRow);
 
-    appearCard.append(appearHead, colorBlock, bgBlock, posBlock, webCtrlBlock, uiSizeBlock, slidersGrid, voiceBlock, sidebarActionsBlock);
+    appearCard.append(appearHead, colorBlock, bgBlock, posBlock, webCtrlBlock, uiSizeBlock, slidersGrid, sidebarActionsBlock);
 
     // ---- Custom Slash Commands Card ----
     const customCmdsCard = make("div", { class: "zac-appear-card zac-custom-card" });
@@ -7807,7 +8633,213 @@
     });
     setFooter.append(saveBtn, cancelBtn);
 
-    settingsView.append(setTop, grid, connRow, appearCard, sitePermCard, customCmdsCard, setFooter);
+    // ---- Tab 1 Extra: AI Behavior, Persona & Personal Memory Card ----
+    const aiBehaviorCard = make("div", { class: "zac-appear-card" });
+    const aiBehHead = make("div", { class: "zac-appear-head" });
+    aiBehHead.append(make("span", { class: "zac-appear-title", text: "AI Persona, Behavior & Personal Memory" }));
+
+    const aiBehGrid = make("div", { class: "zac-settings-grid" });
+    personaSelect = make("select", { class: "zac-input zac-select" });
+    for (const [k, v] of Object.entries(AI_PERSONAS)) {
+      personaSelect.append(make("option", { value: k, text: v.label }));
+    }
+    langSelect = make("select", { class: "zac-input zac-select" });
+    langSelect.append(
+      make("option", { value: "auto", text: "Auto (match my message)" }),
+      make("option", { value: "en", text: "English" }),
+      make("option", { value: "si", text: "Sinhala (සිංහල)" }),
+      make("option", { value: "sinhlish", text: "Sinhlish" })
+    );
+    maxStepsInput = make("input", { class: "zac-input", type: "number", min: "15", max: "60", value: "40" });
+
+    const tempBlock = make("div", { class: "zac-slider-block" });
+    const tempTop = make("div", { class: "zac-slider-top" });
+    tempVal = make("span", { class: "zac-slider-val", text: "0.3" });
+    tempTop.append(make("span", { class: "zac-field-label", text: "Creativity (Temperature)" }), tempVal);
+    tempInput = make("input", { class: "zac-range", type: "range", min: "0", max: "1", step: "0.1", value: "0.3" });
+    tempInput.addEventListener("input", () => { tempVal.textContent = Number(tempInput.value).toFixed(1); });
+    tempBlock.append(tempTop, tempInput);
+
+    aiBehGrid.append(
+      makeField("Persona Preset", personaSelect),
+      makeField("Preferred Language", langSelect),
+      makeField("Max Agent Steps (15–60)", maxStepsInput),
+      tempBlock
+    );
+
+    customInstInput = make("textarea", {
+      class: "zac-input zac-textarea",
+      rows: "2",
+      placeholder: "Custom instructions always sent to the AI (e.g., I'm a developer in Sri Lanka; keep answers brief)…"
+    });
+    const instBlock = make("div", { class: "zac-appear-block" });
+    instBlock.append(make("span", { class: "zac-field-label", text: "Custom System Instructions" }), customInstInput);
+
+    const memBlock = make("div", { class: "zac-appear-block" });
+    memBlock.append(make("span", { class: "zac-field-label", text: "Personal Memory (AI remembers across sessions)" }));
+    memoryListEl = make("div", { class: "zac-site-chips" });
+    const memAddRow = make("div", { class: "zac-custom-form-bot" });
+    const memInput = make("input", { class: "zac-input", type: "text", placeholder: "Add a memory (e.g. Default playlists are Private)" });
+    const memAddBtn = make("button", { class: "zac-btn zac-btn-outline zac-custom-add-btn", type: "button" });
+    memAddBtn.append(icon("plus", 12), make("span", { text: "Add" }));
+    memAddBtn.addEventListener("click", () => {
+      const f = memInput.value.trim();
+      if (!f) return;
+      saveUserMemory([f, ...getUserMemory()]);
+      memInput.value = "";
+      renderMemorySettings();
+      showToast("Saved to memory");
+    });
+    memAddRow.append(memInput, memAddBtn);
+    memBlock.append(memoryListEl, memAddRow);
+    aiBehaviorCard.append(aiBehHead, aiBehGrid, instBlock, memBlock);
+
+    // ---- Tab 2: Voice & Animated Dot-Circle Orb Card ----
+    const voiceCard = make("div", { class: "zac-appear-card" });
+    const voiceCardHead = make("div", { class: "zac-appear-head" });
+    voiceCardHead.append(make("span", { class: "zac-appear-title", text: "Voice Engine & Real-Time Orb" }));
+    const launchLiveBtn = make("button", { class: "zac-reset-btn", type: "button", title: "Start Gemini Live WebSocket Call" });
+    launchLiveBtn.append(icon("mic", 11), make("span", { text: "Start Live Call" }));
+    launchLiveBtn.addEventListener("click", () => toggleGeminiLiveCall());
+    voiceCardHead.append(launchLiveBtn);
+
+    const voiceGrid = make("div", { class: "zac-settings-grid" });
+    voiceSpeakModeSelect = make("select", { class: "zac-input zac-select" });
+    voiceSpeakModeSelect.append(
+      make("option", { value: "voice", text: "Voice turns only (Streaming TTS)" }),
+      make("option", { value: "all", text: "Speak all AI replies" }),
+      make("option", { value: "off", text: "Muted (Text only)" })
+    );
+    voiceShortcutInput = make("input", { class: "zac-input", type: "text", placeholder: "Alt+Shift+V" });
+
+    const silBlock = make("div", { class: "zac-slider-block" });
+    const silTop = make("div", { class: "zac-slider-top" });
+    voiceSilenceVal = make("span", { class: "zac-slider-val", text: "950ms" });
+    silTop.append(make("span", { class: "zac-field-label", text: "Silence Auto-Stop" }), voiceSilenceVal);
+    voiceSilenceInput = make("input", { class: "zac-range", type: "range", min: "600", max: "2000", step: "50", value: "950" });
+    voiceSilenceInput.addEventListener("input", () => { voiceSilenceVal.textContent = `${voiceSilenceInput.value}ms`; });
+    silBlock.append(silTop, voiceSilenceInput);
+
+    voiceGrid.append(
+      makeField("Auto-Speak Replies", voiceSpeakModeSelect),
+      makeField("Voice Toggle Shortcut", voiceShortcutInput),
+      silBlock
+    );
+    voiceCard.append(voiceCardHead, voiceBlock, voiceGrid);
+
+    // ---- Tab 3 Extra: Default Open Mode & Sidebar Controller Visibility ----
+    const dockGrid = make("div", { class: "zac-settings-grid" });
+    dockDefaultSelect = make("select", { class: "zac-input zac-select" });
+    dockDefaultSelect.append(
+      make("option", { value: "popup", text: "Floating Popup" }),
+      make("option", { value: "sidebar", text: "Docked Right Sidebar (Dia/Comet)" })
+    );
+    showSidebarCtrlSelect = make("select", { class: "zac-input zac-select" });
+    showSidebarCtrlSelect.append(
+      make("option", { value: "show", text: "Visible above Media Controls" }),
+      make("option", { value: "hide", text: "Hidden" })
+    );
+    dockGrid.append(
+      makeField("Default Panel Mode", dockDefaultSelect),
+      makeField("Zen Sidebar AI Controller", showSidebarCtrlSelect)
+    );
+    appearCard.append(dockGrid);
+
+    // ---- Tab 4 Extra: Settings Backup, Restore & Data Management Card ----
+    const backupCard = make("div", { class: "zac-appear-card" });
+    const backupHead = make("div", { class: "zac-appear-head" });
+    backupHead.append(
+      make("span", { class: "zac-appear-title", text: "Backup, Restore & Data" }),
+      make("span", { class: "zac-hex-tag", text: "API keys excluded" })
+    );
+    const backupBtns = make("div", { class: "zac-conn-row" });
+
+    const exportCfgBtn = make("button", { class: "zac-btn zac-btn-outline", type: "button" });
+    exportCfgBtn.append(icon("download", 12), make("span", { text: "Export Settings (JSON)" }));
+    exportCfgBtn.addEventListener("click", async () => {
+      try {
+        const json = JSON.stringify(buildSafeSettingsBackup(getConfig()), null, 2);
+        const fp = Cc["@mozilla.org/filepicker;1"].createInstance(Ci.nsIFilePicker);
+        fp.init(window.browsingContext || window, "Export Zen AI Commander Settings", Ci.nsIFilePicker.modeSave);
+        fp.defaultString = `zen-ai-commander-settings-${new Date().toISOString().slice(0, 10)}.json`;
+        fp.appendFilters(Ci.nsIFilePicker.filterAll);
+        const picked = await new Promise((resolve) => fp.open((res) => resolve(res)));
+        if (picked === Ci.nsIFilePicker.returnOK || picked === Ci.nsIFilePicker.returnReplace) {
+          await IOUtils.writeUTF8(fp.file.path, json);
+          showToast(`Exported ${fp.file.leafName} (API keys excluded)`);
+        }
+      } catch (err) {
+        showToast(`Export failed: ${err?.message || err}`, "warn");
+      }
+    });
+
+    const importCfgBtn = make("button", { class: "zac-btn zac-btn-outline", type: "button" });
+    importCfgBtn.append(icon("plus", 12), make("span", { text: "Import Settings" }));
+    importCfgBtn.addEventListener("click", async () => {
+      try {
+        const fp = Cc["@mozilla.org/filepicker;1"].createInstance(Ci.nsIFilePicker);
+        fp.init(window.browsingContext || window, "Import Zen AI Commander Settings", Ci.nsIFilePicker.modeOpen);
+        fp.appendFilters(Ci.nsIFilePicker.filterAll);
+        const picked = await new Promise((resolve) => fp.open((res) => resolve(res)));
+        if (picked !== Ci.nsIFilePicker.returnOK) return;
+        const raw = await IOUtils.readUTF8(fp.file.path);
+        applySettingsBackup(JSON.parse(raw));
+        syncSettingsUI();
+        applyThemeAccent();
+        renderSidebarQuickActions();
+        showToast("Settings imported successfully");
+      } catch (err) {
+        showToast(`Import failed: ${err?.message || err}`, "warn");
+      }
+    });
+
+    const clearThreadsBtn = make("button", { class: "zac-btn zac-btn-outline", type: "button" });
+    clearThreadsBtn.append(icon("trash", 12), make("span", { text: "Clear Saved Chats" }));
+    clearThreadsBtn.addEventListener("click", () => {
+      saveSavedThreads([]);
+      renderRecents();
+      showToast("Cleared all saved chat threads");
+    });
+
+    backupBtns.append(exportCfgBtn, importCfgBtn, clearThreadsBtn);
+    backupCard.append(backupHead, backupBtns);
+
+    // ---- 4-Tab Settings Navigation Bar ----
+    const settingsTabsBar = make("div", { class: "zac-set-tabs" });
+    const tabPanes = {
+      ai: make("div", { class: "zac-set-pane active" }),
+      voice: make("div", { class: "zac-set-pane" }),
+      appear: make("div", { class: "zac-set-pane" }),
+      safety: make("div", { class: "zac-set-pane" })
+    };
+    tabPanes.ai.append(grid, connRow, aiBehaviorCard);
+    tabPanes.voice.append(voiceCard);
+    tabPanes.appear.append(appearCard, customCmdsCard);
+    tabPanes.safety.append(sitePermCard, backupCard);
+
+    const tabSpecs = [
+      { id: "ai", iconName: "cpu", label: "AI & Models" },
+      { id: "voice", iconName: "mic", label: "Voice & Orb" },
+      { id: "appear", iconName: "sparkle", label: "Appearance" },
+      { id: "safety", iconName: "shield", label: "Safety & Data" }
+    ];
+    const tabBtns = [];
+    for (const ts of tabSpecs) {
+      const tb = make("button", { class: `zac-set-tab${ts.id === "ai" ? " active" : ""}`, type: "button" });
+      tb.append(icon(ts.iconName, 12), make("span", { text: ts.label }));
+      tb.addEventListener("click", () => {
+        tabBtns.forEach((b) => b.classList.toggle("active", b === tb));
+        for (const [k, pane] of Object.entries(tabPanes)) {
+          pane.classList.toggle("active", k === ts.id);
+        }
+        if (ts.id === "safety") renderSitePermissionsSettings();
+        if (ts.id === "ai") renderMemorySettings();
+      });
+      tabBtns.push(tb);
+      settingsTabsBar.append(tb);
+    }
+
+    settingsView.append(setTop, settingsTabsBar, tabPanes.ai, tabPanes.voice, tabPanes.appear, tabPanes.safety, setFooter);
 
     // ---- Confirmation Slot ----
     confirmSlot = make("div", { class: "zac-confirm-slot" });
@@ -8373,10 +9405,15 @@
     migrateLegacyKey();
 
     window.addEventListener("keydown", (e) => {
-      if (matchesShortcut(e, getConfig().shortcut)) {
+      const cfg = getConfig();
+      if (matchesShortcut(e, cfg.shortcut)) {
         e.preventDefault();
         e.stopPropagation();
         openCommander();
+      } else if (cfg.voiceShortcut && matchesShortcut(e, cfg.voiceShortcut)) {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleVoiceInput();
       }
     }, { capture: true, signal: instanceAbort.signal });
 

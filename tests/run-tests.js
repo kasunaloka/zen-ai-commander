@@ -314,5 +314,57 @@ test("Voice engine, free neural TTS & animated dot-circle orb helpers exist clea
   assert.strictEqual(String.fromCharCode(wav[36], wav[37], wav[38], wav[39]), "data");
 });
 
+test("v1.0.0: Streaming sentence extractor, YT captions parser, safe backup & theme.json", () => {
+  // 1. Streaming sentence extractor
+  const stripMatch = ucSource.match(/function stripMarkdownForSpeech\(md\) \{[\s\S]*?\n  \}/);
+  const extMatch = ucSource.match(/function extractReadySentences\(fullMarkdown[\s\S]*?\n  \}/);
+  assert(stripMatch && extMatch, "Streaming sentence extractor missing");
+  const extractReady = new Function(`${stripMatch[0]}; ${extMatch[0]}; return extractReadySentences;`)();
+  const r1 = extractReady("Here is the first complete sentence. And here is the second sentence! Trailing partial", 0);
+  assert.strictEqual(r1.sentences.length, 2, "Expected 2 complete sentences extracted");
+  assert(r1.sentences[0].includes("first complete sentence"));
+  assert(r1.nextIndex > 40);
+
+  // 2. YouTube caption parser (JSON3 and XML)
+  const ytMatch = ucSource.match(/function parseYoutubeCaptionsText\(rawBody\) \{[\s\S]*?\n  \}/);
+  assert(ytMatch, "parseYoutubeCaptionsText missing");
+  const parseYt = new Function(`${ytMatch[0]}; return parseYoutubeCaptionsText;`)();
+  const json3 = JSON.stringify({ events: [{ segs: [{ utf8: "Hello " }, { utf8: "world" }] }, { segs: [{ utf8: "from Zen!" }] }] });
+  assert.strictEqual(parseYt(json3), "Hello world from Zen!");
+  assert.strictEqual(parseYt("<transcript><text start='0'>Test &amp; learn</text></transcript>"), "Test & learn");
+
+  // 3. Safe settings backup strictly excludes API keys
+  const bakMatch = ucSource.match(/function buildSafeSettingsBackup\(cfg[\s\S]*?\n  \}/);
+  assert(bakMatch, "buildSafeSettingsBackup missing");
+  const buildBackup = new Function(`
+    const getSidebarQuickActionIds = () => ["summarize","sleep","split","settings"];
+    const getCustomCommands = () => [];
+    const getBlockedHosts = () => ["bank.com"];
+    const getUserMemory = () => ["Prefer Sinhlish"];
+    ${bakMatch[0]};
+    return buildSafeSettingsBackup;
+  `)();
+  const exported = buildBackup({
+    providerKey: "gemini",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+    model: "gemini-2.5-flash",
+    apiKey: "SUPER_SECRET_KEY_12345",
+    accent: "#8B7CFF"
+  });
+  const exportedStr = JSON.stringify(exported);
+  assert(!exportedStr.includes("SUPER_SECRET_KEY_12345"), "Backup MUST NOT leak apiKey!");
+  assert.strictEqual(exported.schema, "zen-ai-commander-backup-v1");
+  assert.deepStrictEqual(exported.userMemory, ["Prefer Sinhlish"]);
+
+  // 4. Gemini Live WebSocket helper & 4-tab settings exist
+  assert(ucSource.includes("function toggleGeminiLiveCall("), "Missing Gemini Live Call");
+  assert(ucSource.includes("zac-set-tabs"), "Missing 4-tab Settings Hub");
+
+  // 5. theme.json validity & v1.0.0
+  const theme = JSON.parse(fs.readFileSync(path.join(root, "theme.json"), "utf8"));
+  assert.strictEqual(theme.version, "1.0.0");
+  assert.strictEqual(theme.id, "zen-ai-commander");
+});
+
 console.log(`\nSummary: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

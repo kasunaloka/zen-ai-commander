@@ -60,7 +60,18 @@ A monochrome obsidian, keyboard-first agentic AI command bar for **Zen Browser**
 | `extensions.zenaicommander.pageAware` | `true` | Automatically include active tab context in chat prompts |
 | `extensions.zenaicommander.auditLog` | `[]` | Timestamped audit log of recent AI website/tab actions (last 80 entries) |
 | `extensions.zenaicommander.voiceAutoSpeak` | `true` | Automatically read aloud voice-triggered AI replies via free neural TTS |
+| `extensions.zenaicommander.voiceSpeakAll` | `false` | Speak all AI replies aloud (even typed prompts) |
+| `extensions.zenaicommander.voiceEngine` | `fast` | Voice TTS engine (`fast` ~0.3s neural or `studio` pipelined Gemini TTS) |
 | `extensions.zenaicommander.voiceName` | `Zephyr` | Free Gemini neural TTS voice preset (`Zephyr`, `Kore`, `Aoede`, `Puck`, `Leda`, `Fenrir`) |
+| `extensions.zenaicommander.voiceSilenceMs` | `950` | Auto-stop silence threshold in milliseconds (`600`–`2000`) |
+| `extensions.zenaicommander.voiceShortcut` | `Alt+Shift+V` | Global hands-free voice toggle shortcut |
+| `extensions.zenaicommander.aiPersona` | `balanced` | AI Persona preset (`balanced`, `concise`, `developer`, `sinhala`, `agent`) |
+| `extensions.zenaicommander.responseLang` | `auto` | Preferred reply language (`auto`, `en`, `si`, `sinhlish`) |
+| `extensions.zenaicommander.temperature` | `0.3` | Model creativity / temperature (`0.0`–`1.0`) |
+| `extensions.zenaicommander.maxAgentSteps` | `40` | Maximum autonomous tool rounds per turn (`15`–`60`) |
+| `extensions.zenaicommander.customInstructions` | *(empty)* | Persistent custom system instructions |
+| `extensions.zenaicommander.userMemoryJson` | `[]` | Personal Memory items remembered across sessions |
+| `extensions.zenaicommander.showSidebarController` | `true` | Show the Zen Sidebar AI Controller pill & dot-circle orb above Media Controls |
 
 ## Development & Tests
 

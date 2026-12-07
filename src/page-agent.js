@@ -176,6 +176,67 @@
           return;
         }
 
+        if (req.mode === "yt_transcript") {
+          let pr = null;
+          try {
+            pr = (win.wrappedJSObject && win.wrappedJSObject.ytInitialPlayerResponse) || win.ytInitialPlayerResponse || null;
+          } catch {}
+          if (!pr) {
+            try {
+              const scripts = Array.from(doc.querySelectorAll("script"));
+              for (const s of scripts) {
+                const txt = s.textContent || "";
+                const idx = txt.indexOf("ytInitialPlayerResponse");
+                if (idx === -1) continue;
+                const eq = txt.indexOf("{", idx);
+                if (eq === -1) continue;
+                // Extract balanced JSON object safely
+                let depth = 0;
+                let inStr = false;
+                let esc = false;
+                let end = -1;
+                for (let i = eq; i < Math.min(txt.length, eq + 350000); i++) {
+                  const ch = txt[i];
+                  if (inStr) {
+                    if (esc) esc = false;
+                    else if (ch === "\\") esc = true;
+                    else if (ch === "\"") inStr = false;
+                  } else {
+                    if (ch === "\"") inStr = true;
+                    else if (ch === "{") depth++;
+                    else if (ch === "}") {
+                      depth--;
+                      if (depth === 0) { end = i + 1; break; }
+                    }
+                  }
+                }
+                if (end > eq) {
+                  pr = JSON.parse(txt.slice(eq, end));
+                  break;
+                }
+              }
+            } catch {}
+          }
+          const vd = (pr && pr.videoDetails) || {};
+          const rawTracks = (pr && pr.captions && pr.captions.playerCaptionsTracklistRenderer && pr.captions.playerCaptionsTracklistRenderer.captionTracks) || [];
+          const tracks = Array.from(rawTracks || []).slice(0, 12).map((t) => ({
+            lang: String(t.languageCode || ""),
+            name: String((t.name && (t.name.simpleText || (t.name.runs && t.name.runs[0] && t.name.runs[0].text))) || t.languageCode || ""),
+            baseUrl: String(t.baseUrl || ""),
+            kind: String(t.kind || "")
+          })).filter((t) => t.baseUrl);
+          send({
+            ok: true,
+            title: String(vd.title || doc.title || "").trim(),
+            author: String(vd.author || "").trim(),
+            lengthSeconds: Number(vd.lengthSeconds || 0),
+            shortDescription: String(vd.shortDescription || "").slice(0, 1800),
+            url: String(win.location && win.location.href || ""),
+            tracks
+          });
+          return;
+        }
+
         if (req.mode === "agent_hud") {
           const oldBorder = doc.getElementById("zac-agent-border");
           const oldHud = doc.getElementById("zac-agent-hud");

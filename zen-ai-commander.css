@@ -3037,3 +3037,103 @@
   0%, 100% { transform: scale(0.86); opacity: 0.6; }
   50% { transform: scale(1.18); opacity: 1; }
 }
+
+/* ---------------- v1.0.0: Live Call Pill & 4-Tab Settings Hub ---------------- */
+
+#zac-fab button.zac-live-call-btn {
+  margin-top: 2px;
+  height: 22px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--zac-accent, #8b7cff) 35%, rgba(255, 255, 255, 0.14));
+  background: color-mix(in srgb, var(--zac-accent, #8b7cff) 10%, transparent);
+  color: var(--zac-text, #f4f4f6);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+#zac-fab button.zac-live-call-btn:hover {
+  background: color-mix(in srgb, var(--zac-accent, #8b7cff) 24%, transparent);
+}
+
+#zac-fab button.zac-live-call-btn.active {
+  background: color-mix(in srgb, #f87171 22%, transparent);
+  border-color: rgba(248, 113, 113, 0.65);
+  color: #fca5a5;
+}
+
+#zac-fab[data-voice="live"] .zac-sc-card {
+  border-color: color-mix(in srgb, #4ade80 70%, var(--zac-border-strong, rgba(255, 255, 255, 0.2)));
+}
+
+#zac-fab[data-voice="live"] .zac-orb-dot,
+#zac-fab[data-voice="live"] .zac-orb-core {
+  fill: #4ade80;
+  opacity: 0.95;
+}
+
+#zac-fab[data-voice="live"] .zac-voice-caption {
+  color: #4ade80;
+}
+
+.zac-set-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--zac-card);
+  border: 1px solid var(--zac-border);
+  margin-bottom: 12px;
+}
+
+button.zac-set-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 6px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--zac-muted);
+  font-size: 0.82em;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+button.zac-set-tab:hover {
+  color: var(--zac-text);
+  background: color-mix(in srgb, var(--zac-text) 6%, transparent);
+}
+
+button.zac-set-tab.active {
+  color: var(--zac-accent);
+  background: color-mix(in srgb, var(--zac-accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--zac-accent) 42%, transparent);
+}
+
+.zac-set-pane {
+  display: none;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.zac-set-pane.active {
+  display: flex;
+}
+
+.zac-textarea {
+  min-height: 54px;
+  padding: 8px 10px !important;
+  resize: vertical;
+  line-height: 1.4;
+  font-family: inherit;
+}
