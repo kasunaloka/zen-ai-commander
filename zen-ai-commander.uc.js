@@ -132,7 +132,8 @@
     read_tab_content: "file",
     read_folder_content: "folder",
     inspect_page: "globe",
-    page_action: "pointer"
+    page_action: "pointer",
+    capture_tab: "camera"
   };
 
   const SYSTEM_PROMPT = [
@@ -148,7 +149,8 @@
     "6. Never invent page contents if reading failed — state clearly what could not be read.",
     "7. If the user message has an [Attached context] block, those tabs/folders are the target of the request. Read them with tools when you need their content.",
     "8. A [Note] at the start of a user message describes actions the user undid manually; trust the fresh browser context over earlier tool results.",
-    "9. For Website Control tasks (clicking buttons, filling forms, creating YouTube playlists, searching inside a site), ALWAYS call inspect_page first to get [eN] element refs, then use page_action. After opening a menu/modal (like YouTube 'Save' or 'Create new playlist'), call page_action(wait) briefly if needed and inspect_page again to see the new dialog elements. Never invent eN refs."
+    "9. For Website Control tasks (clicking buttons, filling forms, creating YouTube playlists, searching inside a site), ALWAYS call inspect_page first to get [eN] element refs, then use page_action. Check scroll.canScrollDown and viewportText — if the target item isn't visible yet, call page_action(scroll, direction='down') to explore further down the page or inside open modals/lists. Use page_action(wait_for, text='...') when waiting for a popup/dialog to appear. After click/scroll/type, page_action automatically returns a fresh snapshot so you can continue immediately. Never invent eN refs.",
+    "10. If capture_tab is available (vision-capable model), use it when DOM labels are unclear, icon-only, or canvas-based."
   ].join("\n");
 
   const TOOLS_SCHEMA = [
@@ -292,7 +294,7 @@
       type: "function",
       function: {
         name: "inspect_page",
-        description: "Inspect visible interactive elements (buttons, inputs, links, menus, active dialogs/modals) on the active tab or a specific tab. Returns indexed refs like e1, e2 for page_action.",
+        description: "Inspect visible interactive elements (buttons, inputs, links, menus, active dialogs/modals), scroll position (canScrollDown/percent), and visible viewportText on the active tab or a specific tab. Returns indexed refs like e1, e2 for page_action.",
         parameters: {
           type: "object",
           properties: {
@@ -307,21 +309,37 @@
       type: "function",
       function: {
         name: "page_action",
-        description: "Interact with a webpage: click an element ref, type into an input, press a key, scroll, wait for UI updates, or navigate the tab to a URL.",
+        description: "Interact with a webpage: click an element ref, type into an input, press a key, scroll the page or an inner modal/container, wait_for text/dialog to appear, wait, or navigate. Automatically returns an updated page snapshot after acting.",
         parameters: {
           type: "object",
           properties: {
-            action: { type: "string", enum: ["click", "type", "press_key", "scroll", "wait", "navigate"] },
-            ref: { type: "string", description: "Element ref from inspect_page (e.g. 'e14') for click/type/press_key." },
-            text: { type: "string", description: "Text to enter for action='type'." },
+            action: { type: "string", enum: ["click", "type", "press_key", "scroll", "wait", "wait_for", "navigate"] },
+            ref: { type: "string", description: "Element ref from inspect_page (e.g. 'e14') for click/type/press_key, or scrollable container ref for scroll." },
+            text: { type: "string", description: "Text to enter for action='type', or text to wait for when action='wait_for'." },
             pressEnter: { type: "boolean", description: "Press Enter after typing (default false)." },
             key: { type: "string", description: "Key name for action='press_key' (e.g. 'Enter', 'Escape', 'ArrowDown', 'Tab')." },
             direction: { type: "string", enum: ["down", "up", "top", "bottom"], description: "Scroll direction for action='scroll'." },
-            ms: { type: "integer", minimum: 200, maximum: 3000, description: "Milliseconds to wait for action='wait' (default 700)." },
+            ms: { type: "integer", minimum: 200, maximum: 6000, description: "Milliseconds to wait (action='wait') or timeout (action='wait_for')." },
             url: { type: "string", description: "Target URL for action='navigate'." },
             tabIndex: { type: "integer", description: "Tab index (defaults to active tab)." }
           },
           required: ["action"]
+        }
+      }
+    }
+  ];
+
+  const VISION_TOOLS_SCHEMA = [
+    {
+      type: "function",
+      function: {
+        name: "capture_tab",
+        description: "Capture a visual screenshot of the currently visible tab viewport so you can inspect visual layout, images, charts, or icon-only UI elements.",
+        parameters: {
+          type: "object",
+          properties: {
+            tabIndex: { type: "integer", description: "Tab index (defaults to active tab)." }
+          }
         }
       }
     }
@@ -503,6 +521,10 @@
     ],
     minus: [
       ["path", { d: "M5 12h14" }]
+    ],
+    camera: [
+      ["path", { d: "M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" }],
+      ["circle", { cx: "12", cy: "13", r: "3" }]
     ]
   };
 
@@ -586,6 +608,18 @@
     const panelMove = rawMove === "fixed" ? "fixed" : "movable";
     const webControl = getBoolPref("webControl", true);
     return { providerKey, preset, baseUrl, model, apiKey, shortcut, confirmThreshold, accent, bgColor, fontSize, iconSize, uiSize, panelMove, webControl };
+  }
+
+  function supportsVision(cfg) {
+    if (!cfg) return false;
+    const prov = cfg.providerKey;
+    const m = String(cfg.model || "").toLowerCase();
+    if (prov === "deepseek") return false;
+    if (prov === "gemini" || prov === "openai") return true;
+    if (/vision|\bvl\b|-vl|gemini|gpt-4o|gpt-4\.1|gemma-3|llama-4|claude-3|claude-4|pixtral|llava|minicpm-v|qwen2\.5-vl|qwen2\.5vl/i.test(m)) {
+      return true;
+    }
+    return false;
   }
 
   function hasKey(providerKey) {
@@ -1196,6 +1230,45 @@
         if (req.mode === "inspect") {
           const maxEl = Math.max(10, Math.min(120, Number(req.maxElements) || 80));
           const q = String(req.query || "").trim().toLowerCase();
+          const vh = Math.round(win.innerHeight || 800);
+          const vw = Math.round(win.innerWidth || 1280);
+          const scrollY = Math.round(win.scrollY || (doc.documentElement && doc.documentElement.scrollTop) || 0);
+          const docH = Math.round(Math.max(
+            (doc.documentElement && doc.documentElement.scrollHeight) || 0,
+            (doc.body && doc.body.scrollHeight) || 0
+          ));
+          const maxY = Math.max(0, docH - vh);
+          const scrollInfo = {
+            y: scrollY,
+            maxY,
+            viewportHeight: vh,
+            percent: maxY > 0 ? Math.min(100, Math.round((scrollY / maxY) * 100)) : 100,
+            canScrollUp: scrollY > 10,
+            canScrollDown: scrollY < maxY - 10
+          };
+
+          const inViewport = (el) => {
+            const r = el.getBoundingClientRect();
+            return r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw;
+          };
+
+          // Collect readable text currently visible inside the viewport so AI knows what's on screen after scrolling
+          const vpChunks = [];
+          let vpLen = 0;
+          try {
+            const textNodes = doc.querySelectorAll("h1, h2, h3, h4, p, li, yt-formatted-string, [role='heading'], [role='dialog'] *");
+            const seenTxt = new Set();
+            for (const n of textNodes) {
+              if (vpLen >= 1400) break;
+              if (!isVisible(n) || !inViewport(n)) continue;
+              const t = String(n.innerText || n.textContent || "").replace(/\\s+/g, " ").trim();
+              if (t.length < 3 || t.length > 260 || seenTxt.has(t)) continue;
+              seenTxt.add(t);
+              vpChunks.push(t);
+              vpLen += t.length + 3;
+            }
+          } catch {}
+
           const dialogEls = [];
           const pageEls = [];
           const seen = new Set();
@@ -1205,9 +1278,17 @@
           for (const dlg of dialogs) collectElements(dlg, dialogEls, seen);
           collectElements(doc, pageEls, seen);
 
+          const vpPageEls = [];
+          const offPageEls = [];
+          for (const el of pageEls) {
+            if (inViewport(el)) vpPageEls.push(el);
+            else offPageEls.push(el);
+          }
+
           const ordered = [
-            ...dialogEls.map((el) => ({ el, inDialog: true })),
-            ...pageEls.map((el) => ({ el, inDialog: false }))
+            ...dialogEls.map((el) => ({ el, inDialog: true, inVp: true })),
+            ...vpPageEls.map((el) => ({ el, inDialog: false, inVp: true })),
+            ...offPageEls.map((el) => ({ el, inDialog: false, inVp: false }))
           ];
 
           const items = [];
@@ -1225,6 +1306,7 @@
             if (!label && !placeholder && !val && tag !== "input" && tag !== "textarea") continue;
             if (q && !(label + " " + placeholder + " " + tag + " " + val).toLowerCase().includes(q)) continue;
 
+            const r = el.getBoundingClientRect();
             const ref = "e" + idx++;
             el.setAttribute("data-zac-ref", ref);
             items.push({
@@ -1236,7 +1318,10 @@
               placeholder: placeholder || undefined,
               value: val || undefined,
               checked: el.checked === true || el.getAttribute("aria-checked") === "true" ? true : undefined,
-              inDialog: entry.inDialog || undefined
+              inDialog: entry.inDialog || undefined,
+              inViewport: entry.inVp,
+              x: Math.round(r.left + r.width / 2),
+              y: Math.round(r.top + r.height / 2)
             });
             if (items.length >= maxEl) break;
           }
@@ -1246,6 +1331,8 @@
             title: (doc.title || "").trim(),
             url: String(win.location && win.location.href || ""),
             hasDialog: dialogs.length > 0,
+            scroll: scrollInfo,
+            viewportText: vpChunks.join(" | ").slice(0, 1400),
             count: items.length,
             elements: items
           });
@@ -1256,10 +1343,87 @@
           const action = req.action;
           if (action === "scroll") {
             const dir = req.direction || "down";
-            if (dir === "top") win.scrollTo({ top: 0, behavior: "smooth" });
-            else if (dir === "bottom") win.scrollTo({ top: doc.documentElement.scrollHeight, behavior: "smooth" });
-            else win.scrollBy({ top: dir === "up" ? -520 : 520, behavior: "smooth" });
-            send({ ok: true, action: "scroll", direction: dir });
+            const isScrollable = (el) => {
+              if (!el || el === doc.body || el === doc.documentElement) return false;
+              const st = win.getComputedStyle(el);
+              if (!st) return false;
+              const oy = st.overflowY;
+              return (oy === "auto" || oy === "scroll" || oy === "overlay") && el.scrollHeight > el.clientHeight + 20;
+            };
+            const findScrollableContainer = () => {
+              if (req.ref) {
+                let cur = findByRef(doc, req.ref);
+                while (cur) {
+                  if (isScrollable(cur)) return cur;
+                  cur = cur.parentElement;
+                }
+              }
+              let dialogs = [];
+              try { dialogs = Array.from(doc.querySelectorAll(DIALOG_SEL)).filter(isVisible); } catch {}
+              for (const dlg of dialogs) {
+                if (isScrollable(dlg)) return dlg;
+                const inner = Array.from(dlg.querySelectorAll("*")).find((c) => isVisible(c) && isScrollable(c));
+                if (inner) return inner;
+              }
+              const docCanScroll = ((doc.documentElement && doc.documentElement.scrollHeight) || 0) > (win.innerHeight || 800) + 20;
+              if (docCanScroll) return null; // use window
+              // Fallback for full-viewport SPAs (Gmail, WhatsApp, Discord, Notion)
+              let best = null;
+              let bestArea = 0;
+              try {
+                for (const el of doc.querySelectorAll("main, section, div, ul")) {
+                  if (!isVisible(el) || !isScrollable(el)) continue;
+                  const r = el.getBoundingClientRect();
+                  const area = r.width * r.height;
+                  if (area > bestArea) { bestArea = area; best = el; }
+                }
+              } catch {}
+              return best;
+            };
+
+            const container = findScrollableContainer();
+            if (container) {
+              const step = Math.max(260, Math.round(container.clientHeight * 0.78));
+              if (dir === "top") container.scrollTo({ top: 0, behavior: "smooth" });
+              else if (dir === "bottom") container.scrollTo({ top: container.scrollHeight, behavior: "smooth" });
+              else container.scrollBy({ top: dir === "up" ? -step : step, behavior: "smooth" });
+              send({
+                ok: true,
+                action: "scroll",
+                direction: dir,
+                target: "container",
+                scrollTop: Math.round(container.scrollTop),
+                maxScroll: Math.max(0, Math.round(container.scrollHeight - container.clientHeight))
+              });
+            } else {
+              const step = Math.max(420, Math.round((win.innerHeight || 800) * 0.78));
+              if (dir === "top") win.scrollTo({ top: 0, behavior: "smooth" });
+              else if (dir === "bottom") win.scrollTo({ top: doc.documentElement.scrollHeight, behavior: "smooth" });
+              else win.scrollBy({ top: dir === "up" ? -step : step, behavior: "smooth" });
+              send({ ok: true, action: "scroll", direction: dir, target: "window" });
+            }
+            return;
+          }
+
+          if (action === "wait_for") {
+            const needle = String(req.text || "").trim().toLowerCase();
+            const timeoutMs = Math.max(500, Math.min(6000, Number(req.ms) || 3500));
+            const start = Date.now();
+            const check = () => {
+              let matched = false;
+              if (needle) {
+                const bodyText = String((doc.body && doc.body.innerText) || "").toLowerCase();
+                if (bodyText.includes(needle)) matched = true;
+              } else {
+                try { matched = Array.from(doc.querySelectorAll(DIALOG_SEL)).some(isVisible); } catch {}
+              }
+              if (matched || (Date.now() - start) >= timeoutMs) {
+                send({ ok: true, action: "wait_for", text: req.text || "dialog", matched, elapsedMs: Date.now() - start });
+                return;
+              }
+              win.setTimeout(check, 180);
+            };
+            check();
             return;
           }
 
@@ -1399,7 +1563,10 @@
       };
 
       mm.addMessageListener("ZAC:PageAgentResult", onMsg);
-      timer = setTimeout(() => finish({ ok: false, error: "Page action timed out (4s)." }), 4000);
+      const timeoutMs = payload?.action === "wait_for"
+        ? Math.min(8000, Math.max(4000, (Number(payload.ms) || 3500) + 1500))
+        : 4000;
+      timer = setTimeout(() => finish({ ok: false, error: `Page action timed out (${Math.round(timeoutMs / 1000)}s).` }), timeoutMs);
 
       try {
         const reqObj = { ...payload, reqId, accent: getConfig().accent };
@@ -1409,6 +1576,38 @@
         finish({ ok: false, error: String(err) });
       }
     });
+  }
+
+  async function captureTabScreenshot(tab) {
+    if (!tab || !tab.linkedBrowser) return { ok: false, error: "Tab is unavailable." };
+    const url = tab.linkedBrowser.currentURI?.spec || "";
+    if (isBlockedPageUrl(url)) {
+      return { ok: false, error: `Screenshot is blocked on internal page (${url || "empty"}).` };
+    }
+    try {
+      const winGlobal = tab.linkedBrowser.browsingContext?.currentWindowGlobal;
+      if (!winGlobal || typeof winGlobal.drawSnapshot !== "function") {
+        return { ok: false, error: "Browser drawSnapshot API is unavailable for this tab." };
+      }
+      const bitmap = await winGlobal.drawSnapshot(null, 0.75, "white");
+      if (!bitmap || !bitmap.width || !bitmap.height) {
+        return { ok: false, error: "Could not capture tab bitmap." };
+      }
+      const maxW = 1024;
+      const scale = bitmap.width > maxW ? (maxW / bitmap.width) : 1;
+      const w = Math.max(1, Math.round(bitmap.width * scale));
+      const h = Math.max(1, Math.round(bitmap.height * scale));
+      const canvas = document.createElementNS(HTML_NS, "canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(bitmap, 0, 0, w, h);
+      try { bitmap.close?.(); } catch {}
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.72);
+      return { ok: true, title: tab.label || "Tab", url, width: w, height: h, dataUrl };
+    } catch (err) {
+      return { ok: false, error: err?.message || String(err) };
+    }
   }
 
   // ---------------- Tool Execution Engine ----------------
@@ -1543,11 +1742,13 @@
       case "read_tab_content": return "Reading page content…";
       case "read_folder_content": return `Reading folder "${args.folderName || "active"}"…`;
       case "inspect_page": return "Inspecting webpage elements…";
+      case "capture_tab": return "Capturing visual screenshot…";
       case "page_action": {
         if (args.action === "click") return `Clicking ${args.ref || "element"}…`;
         if (args.action === "type") return `Typing into ${args.ref || "field"}…`;
         if (args.action === "navigate") return `Navigating to ${safeHostname(args.url || "") || "page"}…`;
         if (args.action === "scroll") return `Scrolling ${args.direction || "down"}…`;
+        if (args.action === "wait_for") return `Waiting for "${args.text || "dialog"}"…`;
         if (args.action === "wait") return "Waiting for page update…";
         return `Running page ${args.action || "action"}…`;
       }
@@ -1999,7 +2200,9 @@
           ? `Type "${String(args.text || "").slice(0, 40)}" into "${targetLabel}"`
           : action === "scroll"
             ? `Scroll ${args.direction || "down"}`
-            : `Press key "${args.key || "Enter"}"`;
+            : action === "wait_for"
+              ? `Wait for "${args.text || "dialog"}"`
+              : `Press key "${args.key || "Enter"}"`;
 
       const perm = await ensureWebControlPermission(tab, actionDesc, requestConfirm);
       if (!perm.ok) {
@@ -2037,18 +2240,63 @@
         text: args.text,
         pressEnter: Boolean(args.pressEnter),
         key: args.key,
-        direction: args.direction
+        direction: args.direction,
+        ms: args.ms
       });
       if (!res.ok) return { summary: res.error || `Page ${action} failed`, status: "error", payload: res };
+
+      // Auto-inspect after action so AI immediately sees updated viewport, scroll %, and modals
+      await new Promise((r) => setTimeout(r, action === "scroll" ? 380 : 280));
+      const snap = await runPageAgent(tab, { mode: "inspect", maxElements: 60 });
+      if (snap?.ok) {
+        lastPageRefMap = new Map((snap.elements || []).map((el) => [el.ref, el]));
+        res.snapshot = {
+          title: snap.title,
+          url: snap.url,
+          hasDialog: snap.hasDialog,
+          scroll: snap.scroll,
+          viewportText: snap.viewportText,
+          elements: snap.elements
+        };
+      }
 
       const summary = action === "click"
         ? `Clicked "${(res.label || args.ref || "element").slice(0, 32)}"`
         : action === "type"
           ? `Typed into "${(res.label || args.ref || "field").slice(0, 28)}"`
           : action === "scroll"
-            ? `Scrolled ${res.direction || "down"}`
-            : `Pressed ${res.key || args.key || "key"}`;
+            ? `Scrolled ${res.direction || "down"}${snap?.scroll ? ` (${snap.scroll.percent}%)` : ""}`
+            : action === "wait_for"
+              ? (res.matched ? `Found "${(res.text || "dialog").slice(0, 26)}"` : `Timed out waiting for "${(res.text || "dialog").slice(0, 22)}"`)
+              : `Pressed ${res.key || args.key || "key"}`;
       return { summary, status: "done", payload: res };
+    }
+
+    if (name === "capture_tab") {
+      if (!config.webControl) {
+        return { summary: "Website Control is disabled in Settings", status: "error", payload: { ok: false, error: "Enable Website Control in Settings to capture tab screenshots." } };
+      }
+      if (!supportsVision(config)) {
+        return { summary: "Model does not support vision", status: "error", payload: { ok: false, error: `Current model (${config.model}) is text-only. Switch to Gemini 2.5 Flash or another vision model for screenshots.` } };
+      }
+      const tab = Number.isInteger(args.tabIndex) ? tabs[args.tabIndex] : gBrowser.selectedTab;
+      if (!tab) return { summary: "Tab not found", status: "error", payload: { ok: false, error: "Tab index not found." } };
+      const perm = await ensureWebControlPermission(tab, "Capture visual screenshot of this tab", requestConfirm);
+      if (!perm.ok) {
+        return { summary: perm.cancelled ? "Screenshot denied" : "Blocked page", status: perm.cancelled ? "cancelled" : "error", payload: perm };
+      }
+      if (panel?.state === "open") minimizeToFab("Capturing screenshot…");
+      else setFabStatus("Capturing screenshot…");
+      if (tab !== gBrowser.selectedTab) gBrowser.selectedTab = tab;
+      await new Promise((r) => setTimeout(r, 140));
+      const shot = await captureTabScreenshot(tab);
+      if (!shot.ok) return { summary: "Screenshot failed", status: "error", payload: shot };
+      return {
+        summary: `Captured screenshot (${shot.width}×${shot.height})`,
+        status: "done",
+        payload: { ok: true, title: shot.title, url: shot.url, width: shot.width, height: shot.height, note: "Screenshot attached in the next user message." },
+        screenshot: shot
+      };
     }
 
     return { summary: `Unknown tool: ${name}`, status: "error", payload: { ok: false, error: `Unknown tool: ${name}` } };
@@ -2072,7 +2320,9 @@
       headers["X-Title"] = "Zen AI Commander";
     }
 
-    const activeTools = config.webControl ? [...TOOLS_SCHEMA, ...WEB_TOOLS_SCHEMA] : TOOLS_SCHEMA;
+    const activeTools = config.webControl
+      ? [...TOOLS_SCHEMA, ...WEB_TOOLS_SCHEMA, ...(supportsVision(config) ? VISION_TOOLS_SCHEMA : [])]
+      : TOOLS_SCHEMA;
     const body = {
       model: config.model,
       messages,
@@ -3587,6 +3837,7 @@
           break;
         }
 
+        const pendingScreenshots = [];
         for (const call of assistantMsg.tool_calls) {
           const fnName = call?.function?.name || "";
           let parsedArgs = {};
@@ -3611,6 +3862,18 @@
             role: "tool",
             tool_call_id: call.id,
             content: JSON.stringify(result.payload)
+          });
+          if (result.screenshot?.dataUrl) {
+            pendingScreenshots.push(result.screenshot);
+          }
+        }
+        for (const shot of pendingScreenshots) {
+          workingMessages.push({
+            role: "user",
+            content: [
+              { type: "text", text: `[Visual screenshot of "${shot.title}" (${shot.url}, ${shot.width}x${shot.height})]` },
+              { type: "image_url", image_url: { url: shot.dataUrl } }
+            ]
           });
         }
       }
