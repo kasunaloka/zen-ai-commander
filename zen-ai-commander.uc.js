@@ -877,7 +877,8 @@
     const sidebarDock = getBoolPref("sidebarDock", false);
     const pageAware = getBoolPref("pageAware", true);
     const voiceAutoSpeak = getBoolPref("voiceAutoSpeak", true);
-    return { providerKey, preset, baseUrl, model, fallbackModel, sidebarDock, pageAware, voiceAutoSpeak, apiKey, shortcut, confirmThreshold, accent, bgColor, fontSize, iconSize, uiSize, panelMove, webControl };
+    const voiceName = getStrPref("voiceName", "Zephyr") || "Zephyr";
+    return { providerKey, preset, baseUrl, model, fallbackModel, sidebarDock, pageAware, voiceAutoSpeak, voiceName, apiKey, shortcut, confirmThreshold, accent, bgColor, fontSize, iconSize, uiSize, panelMove, webControl };
   }
 
   const DEFAULT_SIDEBAR_ACTIONS = ["summarize", "sleep", "split", "settings"];
@@ -4290,6 +4291,7 @@
   let fabVoiceCaption;
   let composerMicBtn;
   let voiceReplyBtn;
+  let voiceSelect;
 
   // Runtime State
   let conversation = [];
@@ -4306,6 +4308,20 @@
   let voiceSpeechRec = null;
   let voiceTriggeredTurn = false;
   let voiceCancelFlag = false;
+  let voiceSpeakAbort = null;
+  let voicePlayCtx = null;
+  let voicePlaySource = null;
+  let voicePlayAudioEl = null;
+  let voicePlayRafId = null;
+
+  const VOICE_PRESETS = [
+    { id: "Zephyr", label: "Zephyr (Bright & Clear)" },
+    { id: "Kore", label: "Kore (Natural & Firm)" },
+    { id: "Aoede", label: "Aoede (Warm & Smooth)" },
+    { id: "Puck", label: "Puck (Upbeat)" },
+    { id: "Leda", label: "Leda (Soft)" },
+    { id: "Fenrir", label: "Fenrir (Deep)" }
+  ];
   let attachedContexts = [];
   let pendingUndoNotes = [];
   let isBusy = false;
@@ -5257,6 +5273,26 @@
   }
 
   function stopSpeaking() {
+    if (voiceSpeakAbort) {
+      try { voiceSpeakAbort.abort(); } catch {}
+      voiceSpeakAbort = null;
+    }
+    if (voicePlayRafId !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(voicePlayRafId);
+      voicePlayRafId = null;
+    }
+    if (voicePlaySource) {
+      try { voicePlaySource.stop(); } catch {}
+      voicePlaySource = null;
+    }
+    if (voicePlayCtx) {
+      try { voicePlayCtx.close(); } catch {}
+      voicePlayCtx = null;
+    }
+    if (voicePlayAudioEl) {
+      try { voicePlayAudioEl.pause(); voicePlayAudioEl.src = ""; } catch {}
+      voicePlayAudioEl = null;
+    }
     try { window.speechSynthesis?.cancel(); } catch {}
     if (voiceState === "speaking") setVoiceState("idle");
   }
@@ -5287,25 +5323,221 @@
       .slice(0, 480);
   }
 
-  function speakVoiceReply(text) {
-    if (!window.speechSynthesis) return;
+  function pcm16ToWavBytes(pcmBytes, sampleRate = 24000, numChannels = 1) {
+    const dataLen = pcmBytes.byteLength;
+    const buf = new ArrayBuffer(44 + dataLen);
+    const view = new DataView(buf);
+    const writeStr = (off, str) => {
+      for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i));
+    };
+    writeStr(0, "RIFF");
+    view.setUint32(4, 36 + dataLen, true);
+    writeStr(8, "WAVE");
+    writeStr(12, "fmt ");
+    view.setUint32(16, 16, true); // PCM chunk size
+    view.setUint16(20, 1, true);  // AudioFormat = PCM
+    view.setUint16(22, numChannels, true);
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * numChannels * 2, true); // ByteRate
+    view.setUint16(32, numChannels * 2, true); // BlockAlign
+    view.setUint16(34, 16, true); // BitsPerSample
+    writeStr(36, "data");
+    view.setUint32(40, dataLen, true);
+    new Uint8Array(buf, 44).set(pcmBytes);
+    return new Uint8Array(buf);
+  }
+
+  function base64ToUint8Array(b64) {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  async function playAudioBlobWithOrb(blob, caption, signal) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (AC) {
+      try {
+        const arrBuf = await blob.arrayBuffer();
+        if (signal?.aborted) return;
+        const ctx = new AC();
+        voicePlayCtx = ctx;
+        const decoded = await ctx.decodeAudioData(arrBuf.slice(0));
+        if (signal?.aborted) { try { ctx.close(); } catch {} return; }
+
+        const src = ctx.createBufferSource();
+        src.buffer = decoded;
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 128;
+        src.connect(analyser);
+        analyser.connect(ctx.destination);
+        voicePlaySource = src;
+
+        const dataArr = new Uint8Array(analyser.frequencyBinCount);
+        setVoiceState("speaking", caption);
+
+        const tick = () => {
+          if (voicePlaySource !== src || signal?.aborted) return;
+          analyser.getByteTimeDomainData(dataArr);
+          let sumSq = 0;
+          for (let i = 0; i < dataArr.length; i++) {
+            const v = (dataArr[i] - 128) / 128;
+            sumSq += v * v;
+          }
+          const norm = Math.min(1, Math.sqrt(sumSq / dataArr.length) * 4.2);
+          updateOrbAudioReactive(norm);
+          voicePlayRafId = requestAnimationFrame(tick);
+        };
+        voicePlayRafId = requestAnimationFrame(tick);
+
+        await new Promise((resolve) => {
+          src.onended = resolve;
+          src.start(0);
+        });
+        if (voicePlaySource === src) {
+          voicePlaySource = null;
+          try { ctx.close(); } catch {}
+          voicePlayCtx = null;
+        }
+        return;
+      } catch {}
+    }
+
+    // Fallback: HTMLAudioElement playback
+    const objUrl = URL.createObjectURL(blob);
+    try {
+      const audio = new Audio(objUrl);
+      voicePlayAudioEl = audio;
+      setVoiceState("speaking", caption);
+      await new Promise((resolve, reject) => {
+        audio.onended = resolve;
+        audio.onerror = reject;
+        audio.play().catch(reject);
+      });
+    } finally {
+      URL.revokeObjectURL(objUrl);
+      voicePlayAudioEl = null;
+    }
+  }
+
+  async function synthesizeGeminiTtsBlob(text, voiceName, signal) {
+    const geminiKey = getStrPref("apiKey.gemini", "").trim();
+    if (!geminiKey) return null;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${encodeURIComponent(geminiKey)}`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal,
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: `Read naturally, clearly, and concisely:\n${text}` }] }],
+        generationConfig: {
+          responseModalities: ["AUDIO"],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: voiceName || "Zephyr" }
+            }
+          }
+        }
+      })
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const parts = data?.candidates?.[0]?.content?.parts || [];
+    const audioPart = parts.find((p) => p?.inlineData?.data || p?.inline_data?.data);
+    const inline = audioPart?.inlineData || audioPart?.inline_data;
+    if (!inline?.data) return null;
+    const mime = String(inline.mimeType || inline.mime_type || "audio/L16;codec=pcm;rate=24000");
+    const rawBytes = base64ToUint8Array(inline.data);
+    if (/audio\/(wav|mpeg|mp3|ogg|webm)/i.test(mime)) {
+      return new Blob([rawBytes], { type: mime.split(";")[0] });
+    }
+    const rateMatch = mime.match(/rate=(\d+)/i);
+    const sampleRate = rateMatch ? Number(rateMatch[1]) : 24000;
+    const wavBytes = pcm16ToWavBytes(rawBytes, sampleRate, 1);
+    return new Blob([wavBytes], { type: "audio/wav" });
+  }
+
+  async function synthesizeFreeGoogleTtsBlobs(text, signal) {
+    const isSinhala = /[\u0D80-\u0DFF]/.test(text);
+    const lang = isSinhala ? "si" : "en";
+    // Split into clean <= 170 char chunks at sentence/word boundaries
+    const chunks = [];
+    let rest = text.trim();
+    while (rest.length > 0 && chunks.length < 4) {
+      if (rest.length <= 170) { chunks.push(rest); break; }
+      let cut = rest.lastIndexOf(". ", 170);
+      if (cut < 60) cut = rest.lastIndexOf(" ", 170);
+      if (cut < 40) cut = 170;
+      chunks.push(rest.slice(0, cut + 1).trim());
+      rest = rest.slice(cut + 1).trim();
+    }
+    const blobs = [];
+    for (const part of chunks) {
+      if (signal?.aborted) break;
+      const url = `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx&tl=${lang}&q=${encodeURIComponent(part)}`;
+      const res = await fetch(url, { signal });
+      if (!res.ok) return [];
+      blobs.push(await res.blob());
+    }
+    return blobs;
+  }
+
+  async function speakVoiceReply(text) {
     const clean = stripMarkdownForSpeech(text);
     if (!clean) return;
+    stopSpeaking();
+
+    const abort = new AbortController();
+    voiceSpeakAbort = abort;
+    const caption = clean.slice(0, 44) + (clean.length > 44 ? "…" : "");
+    const cfg = getConfig();
+
+    try {
+      // Tier 1: Free Gemini Neural TTS (studio-clear human voice for English, Sinhala & Sinhlish)
+      setVoiceState("speaking", "Preparing clear voice…");
+      const gemBlob = await synthesizeGeminiTtsBlob(clean, cfg.voiceName, abort.signal).catch(() => null);
+      if (abort.signal.aborted) return;
+      if (gemBlob) {
+        await playAudioBlobWithOrb(gemBlob, caption, abort.signal);
+        if (!abort.signal.aborted && voiceState === "speaking") setVoiceState("idle");
+        return;
+      }
+
+      // Tier 2: 100% Free zero-key Google Neural TTS (much clearer than Linux eSpeak)
+      const gBlobs = await synthesizeFreeGoogleTtsBlobs(clean, abort.signal).catch(() => []);
+      if (abort.signal.aborted) return;
+      if (gBlobs.length) {
+        for (const b of gBlobs) {
+          if (abort.signal.aborted) break;
+          await playAudioBlobWithOrb(b, caption, abort.signal);
+        }
+        if (!abort.signal.aborted && voiceState === "speaking") setVoiceState("idle");
+        return;
+      }
+    } catch {}
+
+    if (abort.signal.aborted) return;
+
+    // Tier 3: Offline browser speechSynthesis fallback (prefer non-eSpeak voice if available)
+    if (!window.speechSynthesis) {
+      setVoiceState("idle");
+      return;
+    }
     try {
       window.speechSynthesis.cancel();
       const utt = new SpeechSynthesisUtterance(clean);
-      utt.rate = 1.04;
-      utt.onstart = () => {
-        setVoiceState("speaking", clean.slice(0, 46) + (clean.length > 46 ? "…" : ""));
-      };
-      utt.onend = () => {
-        if (voiceState === "speaking") setVoiceState("idle");
-      };
-      utt.onerror = () => {
-        if (voiceState === "speaking") setVoiceState("idle");
-      };
+      const voices = window.speechSynthesis.getVoices?.() || [];
+      const goodVoice = voices.find((v) => /natural|neural|google|online|samantha|aria|jenny/i.test(v.name || ""))
+        || voices.find((v) => /^en/i.test(v.lang || "") && !/espeak/i.test(v.name || ""));
+      if (goodVoice) utt.voice = goodVoice;
+      utt.rate = 0.98;
+      utt.onstart = () => setVoiceState("speaking", caption);
+      utt.onend = () => { if (voiceState === "speaking") setVoiceState("idle"); };
+      utt.onerror = () => { if (voiceState === "speaking") setVoiceState("idle"); };
       window.speechSynthesis.speak(utt);
-    } catch {}
+    } catch {
+      setVoiceState("idle");
+    }
   }
 
   async function blobToBase64(blob) {
@@ -5323,30 +5555,35 @@
     const cfg = getConfig();
     const mimeType = (blob.type || "audio/webm").split(";")[0];
 
-    // Prefer Gemini native multimodal audio transcription (works with English, Sinhala & Sinhlish!)
+    // Prefer Gemini free multimodal audio transcription (works with English, Sinhala & Sinhlish!)
     const geminiKey = getStrPref("apiKey.gemini", "").trim();
     if (geminiKey) {
       const b64 = await blobToBase64(blob);
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`;
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{
-            parts: [
-              { text: "Transcribe this voice command accurately in the speaker's original language (English, Sinhala, or Sinhlish). Return ONLY the transcribed text, no quotes or commentary. If silent or unintelligible, return empty string." },
-              { inline_data: { mime_type: mimeType, data: b64 } }
-            ]
-          }]
-        })
-      });
-      if (!res.ok) {
-        const errTxt = await res.text().catch(() => "");
-        throw new Error(`Gemini voice error (${res.status}): ${errTxt.slice(0, 140)}`);
+      const sttModels = ["gemini-2.5-flash", "gemini-2.5-flash-lite"];
+      let lastErr = "";
+      for (const sttModel of sttModels) {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${sttModel}:generateContent?key=${encodeURIComponent(geminiKey)}`;
+        const res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{
+              parts: [
+                { text: "Transcribe this voice command accurately in the speaker's original language (English, Sinhala, or Sinhlish). Return ONLY the transcribed text, no quotes or commentary. If silent or unintelligible, return empty string." },
+                { inline_data: { mime_type: mimeType, data: b64 } }
+              ]
+            }]
+          })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const parts = data?.candidates?.[0]?.content?.parts || [];
+          return parts.map((p) => p.text || "").join(" ").trim();
+        }
+        lastErr = `Gemini voice error (${res.status})`;
+        if (res.status !== 429 && res.status !== 503) break;
       }
-      const data = await res.json();
-      const parts = data?.candidates?.[0]?.content?.parts || [];
-      return parts.map((p) => p.text || "").join(" ").trim();
+      throw new Error(lastErr || "Gemini voice transcription failed.");
     }
 
     // Fallback: OpenAI-compatible /audio/transcriptions (Whisper)
@@ -6581,6 +6818,7 @@
     if (fontSizeVal) fontSizeVal.textContent = `${cfg.fontSize}px`;
     if (iconSizeInput) iconSizeInput.value = String(cfg.iconSize);
     if (iconSizeVal) iconSizeVal.textContent = `${cfg.iconSize}px`;
+    if (voiceSelect) voiceSelect.value = cfg.voiceName || "Zephyr";
 
     panel?.querySelectorAll(".zac-swatch[data-color]").forEach((sw) => {
       sw.classList.toggle("selected", (sw.dataset.color || "").toUpperCase() === selectedAccent.toUpperCase());
@@ -6872,6 +7110,7 @@
     setStrPref("uiSize", selectedUiSize || "default");
     setStrPref("panelMove", selectedPanelMove === "fixed" ? "fixed" : "movable");
     setBoolPref("webControl", Boolean(selectedWebControl));
+    if (voiceSelect) setStrPref("voiceName", voiceSelect.value || "Zephyr");
     if (sidebarActionSelects.length === 4) {
       saveSidebarQuickActionIds(sidebarActionSelects.map((s) => s.value));
       renderSidebarQuickActions();
@@ -7367,7 +7606,26 @@
     }
     sidebarActionsBlock.append(qaGrid);
 
-    appearCard.append(appearHead, colorBlock, bgBlock, posBlock, webCtrlBlock, uiSizeBlock, slidersGrid, sidebarActionsBlock);
+    const voiceBlock = make("div", { class: "zac-appear-block" });
+    voiceBlock.append(make("span", { class: "zac-field-label", text: "Voice Output (Free Neural TTS)" }));
+    const voiceRow = make("div", { class: "zac-custom-form-bot" });
+    voiceSelect = make("select", { class: "zac-input zac-select", title: "Gemini Neural TTS Voice" });
+    for (const v of VOICE_PRESETS) {
+      voiceSelect.append(make("option", { value: v.id, text: v.label }));
+    }
+    voiceSelect.addEventListener("change", () => {
+      setStrPref("voiceName", voiceSelect.value || "Zephyr");
+    });
+    const testVoiceBtn = make("button", { class: "zac-btn zac-btn-outline zac-custom-add-btn", type: "button" });
+    testVoiceBtn.append(icon("volume", 12), make("span", { text: "Test" }));
+    testVoiceBtn.addEventListener("click", () => {
+      setStrPref("voiceName", voiceSelect.value || "Zephyr");
+      speakVoiceReply("Hello! Zen AI Commander voice is now crystal clear and ready to help.");
+    });
+    voiceRow.append(voiceSelect, testVoiceBtn);
+    voiceBlock.append(voiceRow);
+
+    appearCard.append(appearHead, colorBlock, bgBlock, posBlock, webCtrlBlock, uiSizeBlock, slidersGrid, voiceBlock, sidebarActionsBlock);
 
     // ---- Custom Slash Commands Card ----
     const customCmdsCard = make("div", { class: "zac-appear-card zac-custom-card" });

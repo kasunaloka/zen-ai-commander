@@ -290,15 +290,27 @@ test("formatCompactDom reduces payload size significantly vs JSON", () => {
   assert(grouped.includes('[in: "Coldplay - Yellow"]'), "Row context [in: ...] missing");
 });
 
-test("Voice engine & animated dot-circle orb helpers exist cleanly", () => {
+test("Voice engine, free neural TTS & animated dot-circle orb helpers exist cleanly", () => {
   assert(ucSource.includes("function buildDotCircleOrbSvg("), "Missing buildDotCircleOrbSvg");
   assert(ucSource.includes("function toggleVoiceInput("), "Missing toggleVoiceInput");
   assert(ucSource.includes("function stopVoiceAll("), "Missing stopVoiceAll");
+  assert(ucSource.includes("gemini-2.5-flash-preview-tts"), "Missing free Gemini neural TTS model");
+  assert(ucSource.includes("function synthesizeFreeGoogleTtsBlobs("), "Missing zero-key free Google TTS fallback");
   assert(cssSource.includes("@keyframes zac-orb-spin"), "Missing dot-circle orb keyframes");
-  const fnMatch = ucSource.match(/function stripMarkdownForSpeech\(md\) \{[\s\S]*?\n  \}/);
-  assert(fnMatch, "stripMarkdownForSpeech not found");
-  const strip = new Function(`${fnMatch[0]}; return stripMarkdownForSpeech;`)();
+
+  const stripMatch = ucSource.match(/function stripMarkdownForSpeech\(md\) \{[\s\S]*?\n  \}/);
+  assert(stripMatch, "stripMarkdownForSpeech not found");
+  const strip = new Function(`${stripMatch[0]}; return stripMarkdownForSpeech;`)();
   assert.strictEqual(strip("**Hello** [world](https://example.com) `code`"), "Hello world code");
+
+  const wavMatch = ucSource.match(/function pcm16ToWavBytes\(pcmBytes[\s\S]*?\n  \}/);
+  assert(wavMatch, "pcm16ToWavBytes not found");
+  const pcm16ToWavBytes = new Function(`${wavMatch[0]}; return pcm16ToWavBytes;`)();
+  const wav = pcm16ToWavBytes(new Uint8Array([1, 2, 3, 4]), 24000, 1);
+  assert.strictEqual(wav.byteLength, 48, "WAV should be 44-byte header + 4 bytes PCM");
+  assert.strictEqual(String.fromCharCode(wav[0], wav[1], wav[2], wav[3]), "RIFF");
+  assert.strictEqual(String.fromCharCode(wav[8], wav[9], wav[10], wav[11]), "WAVE");
+  assert.strictEqual(String.fromCharCode(wav[36], wav[37], wav[38], wav[39]), "data");
 });
 
 console.log(`\nSummary: ${passed} passed, ${failed} failed`);

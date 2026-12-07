@@ -59,7 +59,8 @@ A monochrome obsidian, keyboard-first agentic AI command bar for **Zen Browser**
 | `extensions.zenaicommander.sidebarDock` | `false` | Dock Zen AI Commander as a persistent right-side split sidebar (Dia/Comet mode) |
 | `extensions.zenaicommander.pageAware` | `true` | Automatically include active tab context in chat prompts |
 | `extensions.zenaicommander.auditLog` | `[]` | Timestamped audit log of recent AI website/tab actions (last 80 entries) |
-| `extensions.zenaicommander.voiceAutoSpeak` | `true` | Automatically read aloud voice-triggered AI replies via speech synthesis |
+| `extensions.zenaicommander.voiceAutoSpeak` | `true` | Automatically read aloud voice-triggered AI replies via free neural TTS |
+| `extensions.zenaicommander.voiceName` | `Zephyr` | Free Gemini neural TTS voice preset (`Zephyr`, `Kore`, `Aoede`, `Puck`, `Leda`, `Fenrir`) |
 
 ## Development & Tests
 
