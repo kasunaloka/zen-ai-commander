@@ -63,7 +63,7 @@
     gemini: {
       defaultChat: "gemini-3.5-flash-lite",
       chatModels: ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.5-pro"],
-      ttsModels: ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"],
+      ttsModels: ["gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts"],
       sttModels: ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite"]
     },
     openai: {
@@ -6967,26 +6967,42 @@
 
   async function synthesizeGeminiTtsBlob(text, voiceName, signal) {
     const geminiKey = getStrPref("apiKey.gemini", "").trim();
-    if (!geminiKey) return null;
+    const cleanText = String(text || "").trim();
+    if (!geminiKey || !cleanText) return null;
     for (const ttsModel of MODEL_CONFIG.gemini.ttsModels) {
       if (signal?.aborted) return null;
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(ttsModel)}:generateContent?key=${encodeURIComponent(geminiKey)}`;
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal,
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: `Read naturally, clearly, and concisely:\n${text}` }] }],
-          generationConfig: {
-            responseModalities: ["AUDIO"],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName: voiceName || "Zephyr" }
+      const reqCtrl = new AbortController();
+      const onParentAbort = () => reqCtrl.abort();
+      signal?.addEventListener?.("abort", onParentAbort, { once: true });
+      const timer = setTimeout(() => reqCtrl.abort(), 6500);
+      let res;
+      try {
+        res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: reqCtrl.signal,
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: cleanText }] }],
+            generationConfig: {
+              responseModalities: ["AUDIO"],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: { voiceName: voiceName || "Zephyr" }
+                }
               }
             }
-          }
-        })
-      });
+          })
+        });
+      } catch {
+        clearTimeout(timer);
+        signal?.removeEventListener?.("abort", onParentAbort);
+        if (signal?.aborted) return null;
+        continue;
+      } finally {
+        clearTimeout(timer);
+        signal?.removeEventListener?.("abort", onParentAbort);
+      }
       if (!res.ok) {
         if (res.status === 401 || res.status === 403) return null;
         continue;
