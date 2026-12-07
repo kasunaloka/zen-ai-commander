@@ -1038,6 +1038,16 @@
 
   const fetchedModelsByProvider = new Map();
 
+  const NON_CHAT_MODEL_RE = /(?:^|[-/])(live|embedding|embed|imagen|veo|lyria|aqa|tts|whisper|moderation|dall-e|native-audio)(?:$|-|:)/i;
+
+  function isChatCompatibleModel(id, providerKey) {
+    const clean = String(id || "").trim();
+    if (!clean) return false;
+    if (NON_CHAT_MODEL_RE.test(clean)) return false;
+    if (providerKey === "gemini" && /-live\b/i.test(clean)) return false;
+    return true;
+  }
+
   function parseProviderModels(data, providerKey) {
     const rawList = Array.isArray(data?.data) ? data.data : (Array.isArray(data?.models) ? data.models : []);
     const seen = new Set();
@@ -1046,6 +1056,7 @@
       let id = String(item?.id || item?.name || "").trim();
       if (!id) continue;
       if (providerKey === "gemini" && id.startsWith("models/")) id = id.slice(7);
+      if (!isChatCompatibleModel(id, providerKey)) continue;
       if (seen.has(id)) continue;
       seen.add(id);
       const name = String(item?.name || "").trim();
@@ -1072,8 +1083,11 @@
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed) && parsed.length) {
-          fetchedModelsByProvider.set(providerKey, parsed);
-          return parsed;
+          const filtered = parsed.filter((m) => isChatCompatibleModel(m?.id, providerKey));
+          if (filtered.length) {
+            fetchedModelsByProvider.set(providerKey, filtered);
+            return filtered;
+          }
         }
       }
     } catch {}
@@ -4038,9 +4052,17 @@
       headers["X-Title"] = "Zen AI Commander";
     }
 
+    let effectiveModel = config.model;
+    if (config.providerKey === "gemini" && !isChatCompatibleModel(effectiveModel, "gemini")) {
+      effectiveModel = (config.fallbackModel && isChatCompatibleModel(config.fallbackModel, "gemini"))
+        ? config.fallbackModel
+        : "gemini-2.5-flash";
+      callbacks.onFallback?.(effectiveModel, "live->chat");
+    }
+
     const activeTools = selectActiveTools(config, messages);
     const body = {
-      model: config.model,
+      model: effectiveModel,
       messages,
       tools: activeTools,
       tool_choice: "auto",
@@ -4167,7 +4189,15 @@
       return await streamChatCompletion(messages, config, signal, callbacks);
     } catch (err) {
       const status = Number(err?.status || 0);
+      const msg = String(err?.message || "");
       const fb = (config.fallbackModel || "").trim();
+      if (status === 400 && /bidiGenerateContent|bidirectional streaming/i.test(msg) && !signal?.aborted) {
+        const chatModel = (fb && isChatCompatibleModel(fb, config.providerKey)) ? fb : "gemini-2.5-flash";
+        if (chatModel !== config.model) {
+          callbacks.onFallback?.(chatModel, "live->chat");
+          return await streamChatCompletion(messages, { ...config, model: chatModel }, signal, callbacks);
+        }
+      }
       if ((status === 429 || status === 503) && fb && fb !== config.model && !signal?.aborted) {
         callbacks.onFallback?.(fb, status);
         const fbConfig = { ...config, model: fb };
