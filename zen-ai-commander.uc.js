@@ -5601,14 +5601,17 @@
     const cfg = getConfig();
     const mimeType = (blob.type || "audio/webm").split(";")[0];
 
-    // Prefer Gemini free ultra-fast multimodal audio transcription with thinking disabled (0.3-0.6s!)
+    // Prefer Gemini free ultra-fast multimodal audio transcription with thinking disabled
     const geminiKey = getStrPref("apiKey.gemini", "").trim();
     if (geminiKey) {
       const b64 = await blobToBase64(blob);
-      const sttModels = ["gemini-2.5-flash-lite", "gemini-2.5-flash"];
+      const userGem = (cfg.providerKey === "gemini" && isChatCompatibleModel(cfg.model, "gemini")) ? cfg.model : "";
+      const sttModels = [...new Set(["gemini-2.5-flash", userGem, "gemini-2.0-flash", "gemini-2.5-flash-lite"].filter(Boolean))];
       let lastErr = "";
       for (const sttModel of sttModels) {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${sttModel}:generateContent?key=${encodeURIComponent(geminiKey)}`;
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(sttModel)}:generateContent?key=${encodeURIComponent(geminiKey)}`;
+        const genCfg = { temperature: 0, maxOutputTokens: 120 };
+        if (/2\.5/.test(sttModel)) genCfg.thinkingConfig = { thinkingBudget: 0 };
         const res = await fetch(url, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -5619,11 +5622,7 @@
                 { inline_data: { mime_type: mimeType, data: b64 } }
               ]
             }],
-            generationConfig: {
-              temperature: 0,
-              maxOutputTokens: 120,
-              thinkingConfig: { thinkingBudget: 0 }
-            }
+            generationConfig: genCfg
           })
         });
         if (res.ok) {
@@ -5632,7 +5631,7 @@
           return parts.map((p) => p.text || "").join(" ").trim();
         }
         lastErr = `Gemini voice error (${res.status})`;
-        if (res.status !== 429 && res.status !== 503) break;
+        if (res.status === 401 || res.status === 403) break;
       }
       throw new Error(lastErr || "Gemini voice transcription failed.");
     }
