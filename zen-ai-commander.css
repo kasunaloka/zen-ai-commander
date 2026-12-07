@@ -45,7 +45,7 @@
   box-shadow: none !important;
   outline: none !important;
   margin: 0 !important;
-  overflow: visible !important;
+  overflow: hidden !important;
 }
 
 #zac-panel {
@@ -53,7 +53,7 @@
 }
 
 #zac-panel::part(content) {
-  padding: 18px !important;
+  padding: 12px !important;
 }
 
 /* Strip Firefox/Zen Chrome native OS button, input, select & textarea styling */
@@ -2821,12 +2821,14 @@
 /* ---------------- Persistent Right-Side Docked AI Sidebar (Dia / Comet Mode) ---------------- */
 
 #zac-sidebar-splitter.zac-sidebar-splitter {
+  flex: 0 0 4px;
   width: 4px;
   min-width: 4px;
+  align-self: stretch;
   background: transparent;
   border: none;
   border-left: 1.5px solid color-mix(in srgb, var(--zac-accent, #8b7cff) 62%, rgba(255, 255, 255, 0.12));
-  box-shadow: -2px 0 14px color-mix(in srgb, var(--zac-accent, #8b7cff) 36%, transparent);
+  box-shadow: -2px 0 12px color-mix(in srgb, var(--zac-accent, #8b7cff) 32%, transparent);
   cursor: ew-resize;
   transition: background 0.15s ease, box-shadow 0.15s ease;
 }
@@ -2838,17 +2840,18 @@
 #zac-sidebar-splitter.zac-sidebar-splitter.zac-splitter-left {
   border-left: none;
   border-right: 1.5px solid color-mix(in srgb, var(--zac-accent, #8b7cff) 62%, rgba(255, 255, 255, 0.12));
-  box-shadow: 2px 0 14px color-mix(in srgb, var(--zac-accent, #8b7cff) 36%, transparent);
+  box-shadow: 2px 0 12px color-mix(in srgb, var(--zac-accent, #8b7cff) 32%, transparent);
 }
 
 #zac-sidebar-host.zac-sidebar-host {
-  min-width: 320px;
-  max-width: 680px;
-  height: 100%;
+  flex: 0 0 auto;
+  min-width: 300px;
+  max-width: 640px;
+  align-self: stretch;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--zac-bg, #131315);
+  background: var(--zac-card, #131315);
 }
 
 #zac-sidebar-host[hidden],

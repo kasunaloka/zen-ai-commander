@@ -9132,30 +9132,28 @@
 
   function placeSidebarHost(side = null) {
     if (!sidebarHost || !sidebarSplitter) return;
-    const browserBox = document.getElementById("browser") || document.getElementById("tabbrowser-tabbox")?.parentNode;
-    if (!browserBox) return;
-    const useSide = (side || getConfig().sidebarSide) === "left" ? "left" : "right";
     const tabbox = document.getElementById("tabbrowser-tabbox");
+    // Mount inside #tabbrowser-tabbox's direct parent (#zen-appcontent-wrapper or #browser)
+    // so we NEVER disturb Zen's #navigator-toolbox or #zen-sidebar-splitter!
+    const container = tabbox?.parentNode || document.getElementById("browser");
+    if (!container) return;
+    const useSide = (side || getConfig().sidebarSide) === "left" ? "left" : "right";
 
     sidebarHost.classList.toggle("zac-sidebar-left", useSide === "left");
     sidebarSplitter.classList.toggle("zac-splitter-left", useSide === "left");
     shell?.classList.toggle("zac-docked-left", useSide === "left");
 
     if (useSide === "left") {
-      sidebarSplitter.removeAttribute("resizebefore");
-      sidebarSplitter.setAttribute("resizeafter", "closest");
-      if (tabbox && tabbox.parentNode === browserBox) {
+      if (tabbox && tabbox.parentNode === container) {
         tabbox.before(sidebarHost, sidebarSplitter);
       } else {
-        browserBox.prepend(sidebarHost, sidebarSplitter);
+        container.prepend(sidebarHost, sidebarSplitter);
       }
     } else {
-      sidebarSplitter.removeAttribute("resizeafter");
-      sidebarSplitter.setAttribute("resizebefore", "closest");
-      if (tabbox && tabbox.parentNode === browserBox) {
+      if (tabbox && tabbox.parentNode === container) {
         tabbox.after(sidebarSplitter, sidebarHost);
       } else {
-        browserBox.append(sidebarSplitter, sidebarHost);
+        container.append(sidebarSplitter, sidebarHost);
       }
     }
   }
@@ -9168,21 +9166,45 @@
     for (const stale of document.querySelectorAll(`#${SIDEBAR_HOST_ID}, #${SIDEBAR_SPLITTER_ID}`)) {
       stale.remove?.();
     }
-    const browserBox = document.getElementById("browser") || document.getElementById("tabbrowser-tabbox")?.parentNode;
-    if (!browserBox) return null;
+    const tabbox = document.getElementById("tabbrowser-tabbox");
+    const container = tabbox?.parentNode || document.getElementById("browser");
+    if (!container) return null;
 
-    sidebarSplitter = document.createXULElement("splitter");
-    sidebarSplitter.id = SIDEBAR_SPLITTER_ID;
-    sidebarSplitter.className = "zac-sidebar-splitter";
+    // Pure HTML resize handle (never a XUL <splitter>, which mutates Zen's #tabbrowser-tabbox attributes!)
+    sidebarSplitter = make("div", {
+      id: SIDEBAR_SPLITTER_ID,
+      class: "zac-sidebar-splitter",
+      title: "Drag to resize Zen AI Sidebar"
+    });
     sidebarSplitter.hidden = true;
+    sidebarSplitter.addEventListener("mousedown", (e) => {
+      if (e.button !== 0 || !sidebarHost) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const startX = e.clientX;
+      const startW = sidebarHost.getBoundingClientRect().width || getEffectivePanelWidth();
+      const isLeft = getConfig().sidebarSide === "left";
+      const onMove = (ev) => {
+        const delta = isLeft ? (ev.clientX - startX) : (startX - ev.clientX);
+        const nextW = Math.max(300, Math.min(640, Math.round(startW + delta)));
+        sidebarHost.style.width = `${nextW}px`;
+      };
+      const onUp = () => {
+        window.removeEventListener("mousemove", onMove, true);
+        window.removeEventListener("mouseup", onUp, true);
+      };
+      window.addEventListener("mousemove", onMove, true);
+      window.addEventListener("mouseup", onUp, true);
+    }, { signal: instanceAbort.signal });
 
-    sidebarHost = document.createXULElement("vbox");
-    sidebarHost.id = SIDEBAR_HOST_ID;
-    sidebarHost.className = "zac-sidebar-host";
+    sidebarHost = make("div", {
+      id: SIDEBAR_HOST_ID,
+      class: "zac-sidebar-host"
+    });
     sidebarHost.hidden = true;
     sidebarHost.style.width = `${getEffectivePanelWidth()}px`;
 
-    browserBox.append(sidebarSplitter, sidebarHost);
+    container.append(sidebarSplitter, sidebarHost);
     placeSidebarHost();
     return sidebarHost;
   }
