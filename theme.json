@@ -1,7 +1,7 @@
 {
   "id": "zen-ai-commander",
   "name": "Zen AI Commander",
-  "description": "Comet/Dia-class agentic AI Commander for Zen Browser: Docked Right Sidebar or Floating Popup, Zen Sidebar AI Controller with audio-reactive dot-circle Voice Orb, Streaming Sentence TTS & Gemini Live Call, 24 browser/web automation tools, Personal Memory, YouTube Transcript reader, and Tabbed Settings.",
+  "description": "Comet/Dia-class agentic AI Commander for Zen Browser: Docked Right Sidebar or Floating Popup, Zen Sidebar AI Controller with audio-reactive dot-circle Voice Orb, Streaming Sentence TTS, 24 browser/web automation tools, Personal Memory, YouTube Transcript reader, and Tabbed Settings.",
   "scripts": {
     "zen-ai-commander.uc.js": {
       "include": ["chrome://browser/content/browser.xhtml"]

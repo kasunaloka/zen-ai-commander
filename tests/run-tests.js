@@ -356,8 +356,7 @@ test("v1.0.0: Streaming sentence extractor, YT captions parser, safe backup & th
   assert.strictEqual(exported.schema, "zen-ai-commander-backup-v1");
   assert.deepStrictEqual(exported.userMemory, ["Prefer Sinhlish"]);
 
-  // 4. Gemini Live WebSocket helper & 4-tab settings exist
-  assert(ucSource.includes("function toggleGeminiLiveCall("), "Missing Gemini Live Call");
+  // 4. 4-tab settings exist
   assert(ucSource.includes("zac-set-tabs"), "Missing 4-tab Settings Hub");
 
   // 5. theme.json validity & v1.0.0

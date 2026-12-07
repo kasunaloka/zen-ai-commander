@@ -4679,7 +4679,6 @@
   let fabVoiceStage;
   let fabVoiceOrb;
   let fabVoiceCaption;
-  let fabLiveCallBtn;
   let composerMicBtn;
   let voiceReplyBtn;
   let voiceSelect;
@@ -4718,12 +4717,6 @@
   let voicePlaySource = null;
   let voicePlayAudioEl = null;
   let voicePlayRafId = null;
-  let liveWs = null;
-  let liveMicStream = null;
-  let liveAudioCtx = null;
-  let liveProcessor = null;
-  let liveNextPlayTime = 0;
-  let livePlayCtx = null;
   let activeStreamSpeaker = null;
 
   const VOICE_PRESETS = [
@@ -5653,7 +5646,6 @@
       else if (voiceState === "listening") fabVoiceCaption.textContent = "Listening… speak now";
       else if (voiceState === "transcribing") fabVoiceCaption.textContent = "Understanding voice…";
       else if (voiceState === "speaking") fabVoiceCaption.textContent = "Speaking reply… (click orb to stop)";
-      else if (voiceState === "live") fabVoiceCaption.textContent = "Live Call · Speak naturally";
       else fabVoiceCaption.textContent = "Click orb or mic to talk";
     }
     if (voiceState === "listening") {
@@ -5662,8 +5654,6 @@
       setFabStatus("Transcribing…");
     } else if (voiceState === "speaking") {
       setFabStatus("Speaking…");
-    } else if (voiceState === "live") {
-      setFabStatus("Live Call…");
     } else {
       updateOrbAudioReactive(0);
       if (!isBusy) updateSidebarControllerIdle();
@@ -5710,206 +5700,6 @@
     }
     try { window.speechSynthesis?.cancel(); } catch {}
     if (voiceState === "speaking") setVoiceState("idle");
-  }
-
-  function stopGeminiLiveCall() {
-    if (liveWs) {
-      try { liveWs.close(); } catch {}
-      liveWs = null;
-    }
-    if (liveProcessor) {
-      try { liveProcessor.disconnect(); } catch {}
-      liveProcessor = null;
-    }
-    if (liveMicStream) {
-      try { liveMicStream.getTracks().forEach((t) => t.stop()); } catch {}
-      liveMicStream = null;
-    }
-    if (liveAudioCtx) {
-      try { liveAudioCtx.close(); } catch {}
-      liveAudioCtx = null;
-    }
-    if (livePlayCtx) {
-      try { livePlayCtx.close(); } catch {}
-      livePlayCtx = null;
-    }
-    liveNextPlayTime = 0;
-    if (fabLiveCallBtn) {
-      fabLiveCallBtn.classList.remove("active");
-      fabLiveCallBtn.textContent = "Live Call";
-    }
-    if (voiceState === "live") setVoiceState("idle");
-  }
-
-  function float32ToPcm16Downsample(float32, inRate, outRate = 16000) {
-    if (!float32 || !float32.length) return new Uint8Array(0);
-    const ratio = inRate / outRate;
-    const outLen = Math.max(1, Math.floor(float32.length / ratio));
-    const buf = new ArrayBuffer(outLen * 2);
-    const view = new DataView(buf);
-    for (let i = 0; i < outLen; i++) {
-      const idx = Math.min(float32.length - 1, Math.floor(i * ratio));
-      const s = Math.max(-1, Math.min(1, float32[idx]));
-      view.setInt16(i * 2, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
-    }
-    return new Uint8Array(buf);
-  }
-
-  function uint8ToBase64(bytes) {
-    let bin = "";
-    const chunk = 0x8000;
-    for (let i = 0; i < bytes.length; i += chunk) {
-      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
-    }
-    return btoa(bin);
-  }
-
-  async function toggleGeminiLiveCall() {
-    if (liveWs || voiceState === "live") {
-      stopGeminiLiveCall();
-      showToast("Ended Live Voice Call");
-      return;
-    }
-    const geminiKey = getStrPref("apiKey.gemini", "").trim();
-    if (!geminiKey) {
-      setViewMode("settings");
-      showToast("Add a free Gemini API key for Live Call", "warn");
-      return;
-    }
-    stopVoiceAll();
-    ensureFloatingFab();
-
-    try {
-      liveMicStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    } catch (err) {
-      showToast(`Mic permission denied: ${err?.message || "check mic"}`, "warn");
-      return;
-    }
-
-    const cfg = getConfig();
-    const liveModels = [
-      "models/gemini-2.5-flash-native-audio-preview-12-2025",
-      "models/gemini-2.0-flash-live-001"
-    ];
-    let attempt = 0;
-
-    const connectAttempt = () => {
-      if (!liveMicStream || attempt >= liveModels.length) {
-        stopGeminiLiveCall();
-        showToast("Gemini Live unavailable on this key — use regular Mic instead", "warn");
-        return;
-      }
-      const modelName = liveModels[attempt++];
-      const wsUrl = `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(geminiKey)}`;
-      const ws = new WebSocket(wsUrl);
-      liveWs = ws;
-      let setupAck = false;
-
-      if (fabLiveCallBtn) {
-        fabLiveCallBtn.classList.add("active");
-        fabLiveCallBtn.textContent = "End Live";
-      }
-      setVoiceState("live", "Connecting Live Call…");
-
-      ws.onopen = () => {
-        ws.send(JSON.stringify({
-          setup: {
-            model: modelName,
-            generationConfig: {
-              responseModalities: ["AUDIO"],
-              speechConfig: {
-                voiceConfig: {
-                  prebuiltVoiceConfig: { voiceName: cfg.voiceName || "Zephyr" }
-                }
-              }
-            },
-            systemInstruction: {
-              parts: [{ text: "You are Zen AI Commander in real-time voice call mode. Keep replies warm, clear, and concise in the user's language (English, Sinhala, or Sinhlish)." }]
-            }
-          }
-        }));
-      };
-
-      ws.onmessage = async (ev) => {
-        let msg;
-        try {
-          const raw = typeof ev.data === "string" ? ev.data : await ev.data.text();
-          msg = JSON.parse(raw);
-        } catch {
-          return;
-        }
-        if (msg.setupComplete) {
-          setupAck = true;
-          setVoiceState("live", "Live Call · Speak naturally");
-          try {
-            const AC = window.AudioContext || window.webkitAudioContext;
-            liveAudioCtx = new AC();
-            livePlayCtx = new AC({ sampleRate: 24000 });
-            liveNextPlayTime = 0;
-            const src = liveAudioCtx.createMediaStreamSource(liveMicStream);
-            const proc = liveAudioCtx.createScriptProcessor(4096, 1, 1);
-            liveProcessor = proc;
-            proc.onaudioprocess = (e) => {
-              if (!liveWs || liveWs.readyState !== WebSocket.OPEN) return;
-              const ch = e.inputBuffer.getChannelData(0);
-              let sum = 0;
-              for (let i = 0; i < ch.length; i++) sum += ch[i] * ch[i];
-              const norm = Math.min(1, Math.sqrt(sum / ch.length) * 5.2);
-              updateOrbAudioReactive(norm);
-              const pcm = float32ToPcm16Downsample(ch, liveAudioCtx.sampleRate, 16000);
-              liveWs.send(JSON.stringify({
-                realtimeInput: {
-                  mediaChunks: [{ mimeType: "audio/pcm;rate=16000", data: uint8ToBase64(pcm) }]
-                }
-              }));
-            };
-            src.connect(proc);
-            proc.connect(liveAudioCtx.destination);
-          } catch {}
-          return;
-        }
-
-        const parts = msg?.serverContent?.modelTurn?.parts || [];
-        for (const p of parts) {
-          const inline = p?.inlineData || p?.inline_data;
-          if (!inline?.data || !livePlayCtx) continue;
-          try {
-            const raw = base64ToUint8Array(inline.data);
-            const samples = new Float32Array(raw.byteLength / 2);
-            const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
-            let sum = 0;
-            for (let i = 0; i < samples.length; i++) {
-              const v = view.getInt16(i * 2, true) / 32768;
-              samples[i] = v;
-              sum += v * v;
-            }
-            updateOrbAudioReactive(Math.min(1, Math.sqrt(sum / Math.max(1, samples.length)) * 4.5));
-            const audioBuf = livePlayCtx.createBuffer(1, samples.length, 24000);
-            audioBuf.copyToChannel(samples, 0);
-            const src = livePlayCtx.createBufferSource();
-            src.buffer = audioBuf;
-            src.connect(livePlayCtx.destination);
-            const now = livePlayCtx.currentTime;
-            if (liveNextPlayTime < now) liveNextPlayTime = now + 0.03;
-            src.start(liveNextPlayTime);
-            liveNextPlayTime += audioBuf.duration;
-          } catch {}
-        }
-      };
-
-      ws.onerror = () => {};
-      ws.onclose = () => {
-        if (liveWs !== ws) return;
-        liveWs = null;
-        if (!setupAck && attempt < liveModels.length) {
-          connectAttempt();
-        } else {
-          stopGeminiLiveCall();
-        }
-      };
-    };
-
-    connectAttempt();
   }
 
   function extractReadySentences(fullMarkdown, consumedLen = 0) {
@@ -6011,7 +5801,6 @@
 
   function stopVoiceAll() {
     voiceCancelFlag = true;
-    stopGeminiLiveCall();
     if (activeStreamSpeaker) {
       try { activeStreamSpeaker.cancel(); } catch {}
       activeStreamSpeaker = null;
@@ -6742,13 +6531,7 @@
       toggleVoiceInput();
     }, { signal: instanceAbort.signal });
     fabVoiceCaption = make("div", { class: "zac-voice-caption", text: "Click orb or mic to talk" });
-    fabLiveCallBtn = make("button", { class: "zac-live-call-btn", type: "button", title: "Real-time Gemini Live WebSocket Voice Call" });
-    fabLiveCallBtn.textContent = "Live Call";
-    fabLiveCallBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      toggleGeminiLiveCall();
-    }, { signal: instanceAbort.signal });
-    fabVoiceStage.append(fabVoiceOrb, fabVoiceCaption, fabLiveCallBtn);
+    fabVoiceStage.append(fabVoiceOrb, fabVoiceCaption);
 
     expandInner.append(fabVoiceStage, head, progressTrack);
     expandWrap.append(expandInner);
@@ -8698,10 +8481,6 @@
     const voiceCard = make("div", { class: "zac-appear-card" });
     const voiceCardHead = make("div", { class: "zac-appear-head" });
     voiceCardHead.append(make("span", { class: "zac-appear-title", text: "Voice Engine & Real-Time Orb" }));
-    const launchLiveBtn = make("button", { class: "zac-reset-btn", type: "button", title: "Start Gemini Live WebSocket Call" });
-    launchLiveBtn.append(icon("mic", 11), make("span", { text: "Start Live Call" }));
-    launchLiveBtn.addEventListener("click", () => toggleGeminiLiveCall());
-    voiceCardHead.append(launchLiveBtn);
 
     const voiceGrid = make("div", { class: "zac-settings-grid" });
     voiceSpeakModeSelect = make("select", { class: "zac-input zac-select" });
