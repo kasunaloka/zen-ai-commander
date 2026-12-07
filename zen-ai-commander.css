@@ -2424,31 +2424,32 @@
   display: flex;
   flex-direction: column;
   width: 100%;
-  border-radius: 14px;
-  border: 1px solid var(--zac-border-strong, rgba(255, 255, 255, 0.1));
-  background: color-mix(in srgb, var(--zac-card, #131315) 78%, #000000);
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: color-mix(in srgb, var(--zac-card, #111113) 86%, #000000);
   color: var(--zac-text, #f3f3f5);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.36);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.04);
   overflow: hidden;
-  transition: border-color 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
 }
 
 #zac-fab.zac-fab-light .zac-sc-card {
+  border-color: rgba(0, 0, 0, 0.1);
   background: var(--zac-card, #f6f6f8);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.1);
 }
 
 #zac-fab .zac-sc-card:hover,
 #zac-fab .zac-sc-card:focus-within {
-  border-color: color-mix(in srgb, var(--zac-accent, #8b7cff) 65%, var(--zac-border-strong, rgba(255, 255, 255, 0.16)));
+  border-color: color-mix(in srgb, var(--zac-accent, #f2f2f2) 28%, rgba(255, 255, 255, 0.16));
   box-shadow:
-    0 0 14px color-mix(in srgb, var(--zac-accent, #8b7cff) 28%, transparent),
-    0 6px 20px rgba(0, 0, 0, 0.42);
+    0 10px 32px rgba(0, 0, 0, 0.56),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
 #zac-fab.zac-fab-busy .zac-sc-card {
-  border-color: color-mix(in srgb, var(--zac-accent, #8b7cff) 60%, var(--zac-border-strong, rgba(255, 255, 255, 0.16)));
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.44);
+  border-color: color-mix(in srgb, var(--zac-accent, #f2f2f2) 34%, rgba(255, 255, 255, 0.16));
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.58);
 }
 
 #zac-fab.zac-fab-paused .zac-sc-card {
@@ -2480,10 +2481,15 @@
 
 #zac-fab .zac-sc-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 10px 10px 6px 12px;
+  padding: 9px 10px 8px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+#zac-fab.zac-fab-light .zac-sc-head {
+  border-bottom-color: rgba(0, 0, 0, 0.06);
 }
 
 #zac-fab .zac-sc-meta {
@@ -2542,10 +2548,10 @@
 
 #zac-fab .zac-sc-progress {
   position: relative;
-  height: 3px;
-  margin: 4px 12px 6px;
-  border-radius: 999px;
-  background: var(--zac-border-strong, rgba(255, 255, 255, 0.12));
+  height: 2px;
+  margin: 0;
+  border-radius: 0;
+  background: transparent;
   overflow: hidden;
 }
 
@@ -2573,9 +2579,22 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  height: 36px;
-  padding: 0 7px 0 8px;
+  gap: 4px;
+  height: 38px;
+  padding: 0 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.015);
+}
+
+#zac-fab.zac-fab-light .zac-sc-bar {
+  border-top-color: rgba(0, 0, 0, 0.06);
+  background: rgba(0, 0, 0, 0.015);
+}
+
+@container (max-width: 248px) {
+  #zac-fab:not(.zac-fab-busy) .zac-sc-bar-label-wrap {
+    display: none;
+  }
 }
 
 #zac-fab button.zac-sc-brand {
@@ -2949,130 +2968,160 @@
   flex: 1;
 }
 
-/* ---------------- Animated Dot-Circle Voice Orb (Sidebar Controller & Composer) ---------------- */
+/* ---------------- 3D Fibonacci Dot-Sphere Stage & Shimmering Status ---------------- */
 
 #zac-fab .zac-voice-stage {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  padding: 10px 10px 4px;
+  gap: 8px;
+  padding: 14px 10px 12px;
+  background-color: #101012;
+  background-image:
+    radial-gradient(circle at 50% 45%, rgba(255, 255, 255, 0.03) 0%, transparent 65%),
+    radial-gradient(rgba(255, 255, 255, 0.085) 1px, transparent 1px);
+  background-size: 100% 100%, 16px 16px;
+  background-position: center, center;
+}
+
+#zac-fab.zac-fab-light .zac-voice-stage {
+  background-color: #f3f3f6;
+  background-image: radial-gradient(rgba(0, 0, 0, 0.085) 1px, transparent 1px);
+  background-size: 16px 16px;
 }
 
 #zac-fab button.zac-voice-orb-btn {
-  width: 76px;
-  height: 76px;
+  width: 112px;
+  height: 112px;
   border-radius: 999px;
   border: none;
   background: radial-gradient(
     circle at center,
-    color-mix(in srgb, var(--zac-accent, #8b7cff) 16%, transparent) 0%,
-    transparent 70%
+    rgba(255, 255, 255, 0.05) 0%,
+    transparent 68%
   );
   padding: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: transform 0.18s ease, background 0.2s ease;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), background 0.2s ease;
 }
 
 #zac-fab button.zac-voice-orb-btn:hover {
-  transform: scale(1.05);
+  transform: scale(1.04);
 }
 
+#zac-fab button.zac-voice-orb-btn:active {
+  transform: scale(0.97);
+}
+
+#zac-fab .zac-dot-orb-canvas,
 #zac-fab .zac-dot-orb-svg {
   display: block;
   overflow: visible;
 }
 
-#zac-fab .zac-orb-ring {
-  transform-box: view-box;
-  transform-origin: 44px 44px;
-}
-
-#zac-fab .zac-orb-ring-outer {
-  animation: zac-orb-spin 16s linear infinite;
-}
-
-#zac-fab .zac-orb-ring-inner {
-  animation: zac-orb-spin-rev 11s linear infinite;
-}
-
-#zac-fab .zac-orb-dot {
-  fill: var(--zac-accent, #8b7cff);
-  opacity: 0.72;
-  animation: zac-orb-dot-breathe 2.4s ease-in-out infinite;
-}
-
-#zac-fab .zac-orb-dot-inner {
-  opacity: 0.48;
-}
-
-#zac-fab .zac-orb-core {
-  fill: var(--zac-accent, #8b7cff);
-  opacity: 0.85;
-  transform-box: view-box;
-  transform-origin: 44px 44px;
-  animation: zac-orb-core-pulse 2.2s ease-in-out infinite;
-}
-
-/* Listening state: faster energetic rotation + bright audio-reactive glow */
+/* Listening state: refined accent focus */
 #zac-fab[data-voice="listening"] .zac-sc-card {
-  border-color: color-mix(in srgb, var(--zac-accent, #8b7cff) 78%, var(--zac-border-strong, rgba(255, 255, 255, 0.2)));
-  box-shadow: 0 6px 24px color-mix(in srgb, var(--zac-accent, #8b7cff) 24%, rgba(0, 0, 0, 0.5));
-}
-
-#zac-fab[data-voice="listening"] .zac-orb-ring-outer {
-  animation-duration: 5.5s;
-}
-
-#zac-fab[data-voice="listening"] .zac-orb-ring-inner {
-  animation-duration: 3.8s;
-}
-
-#zac-fab[data-voice="listening"] .zac-orb-dot {
-  opacity: 0.96;
-  animation-duration: 0.85s;
-}
-
-/* Transcribing / Thinking state: crisp orbital shimmer */
-#zac-fab[data-voice="transcribing"] .zac-orb-ring-outer,
-#zac-fab.zac-fab-busy .zac-orb-ring-outer {
-  animation-duration: 3.2s;
-}
-
-#zac-fab[data-voice="transcribing"] .zac-orb-ring-inner,
-#zac-fab.zac-fab-busy .zac-orb-ring-inner {
-  animation-duration: 2.2s;
-}
-
-/* Speaking state: smooth rhythmic wave */
-#zac-fab[data-voice="speaking"] .zac-orb-ring-outer {
-  animation-duration: 7.5s;
-}
-
-#zac-fab[data-voice="speaking"] .zac-orb-dot {
-  opacity: 0.92;
-  animation: zac-orb-dot-speak 0.95s ease-in-out infinite;
+  border-color: color-mix(in srgb, var(--zac-accent, #f2f2f2) 55%, rgba(255, 255, 255, 0.18));
+  box-shadow: 0 8px 28px color-mix(in srgb, var(--zac-accent, #f2f2f2) 18%, rgba(0, 0, 0, 0.56));
 }
 
 #zac-fab .zac-voice-caption {
-  font-size: 11px;
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 4px;
+  font-size: 12.5px;
   font-weight: 500;
-  color: var(--zac-muted, #a1a1aa);
+  letter-spacing: 0.01em;
+  color: rgba(255, 255, 255, 0.56);
   text-align: center;
   max-width: 100%;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  padding: 0 6px;
+  padding: 0 8px;
 }
 
-#zac-fab[data-voice="listening"] .zac-voice-caption,
-#zac-fab[data-voice="speaking"] .zac-voice-caption {
-  color: var(--zac-accent, #8b7cff);
+#zac-fab.zac-fab-light .zac-voice-caption {
+  color: rgba(0, 0, 0, 0.56);
+}
+
+#zac-fab .zac-voice-caption.zac-caption-shimmer .zac-voice-caption-text {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.42) 0%,
+    rgba(255, 255, 255, 0.42) 34%,
+    #ffffff 50%,
+    rgba(255, 255, 255, 0.42) 66%,
+    rgba(255, 255, 255, 0.42) 100%
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: zac-text-shimmer 2.1s linear infinite;
+}
+
+#zac-fab.zac-fab-light .zac-voice-caption.zac-caption-shimmer .zac-voice-caption-text {
+  background: linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 0.38) 0%,
+    rgba(0, 0, 0, 0.38) 34%,
+    #0a0a0c 50%,
+    rgba(0, 0, 0, 0.38) 66%,
+    rgba(0, 0, 0, 0.38) 100%
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+#zac-fab .zac-thinking-dots {
+  display: none;
+  align-items: center;
+  gap: 3px;
+  margin-left: 2px;
+}
+
+#zac-fab .zac-voice-caption.zac-caption-shimmer .zac-thinking-dots {
+  display: inline-flex;
+}
+
+#zac-fab .zac-thinking-dots i {
+  width: 3px;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.55);
+  display: inline-block;
+  animation: zac-dot-wave 1.3s ease-in-out infinite;
+}
+
+#zac-fab.zac-fab-light .zac-thinking-dots i {
+  background: rgba(0, 0, 0, 0.48);
+}
+
+#zac-fab .zac-thinking-dots i:nth-child(2) {
+  animation-delay: 0.18s;
+}
+
+#zac-fab .zac-thinking-dots i:nth-child(3) {
+  animation-delay: 0.36s;
+}
+
+@keyframes zac-text-shimmer {
+  0% { background-position: 110% 0; }
+  100% { background-position: -110% 0; }
+}
+
+@keyframes zac-dot-wave {
+  0%, 80%, 100% { opacity: 0.25; transform: translateY(0); }
+  40% { opacity: 0.95; transform: translateY(-1.5px); }
 }
 
 #zac-fab button.zac-sc-mic {
@@ -3297,28 +3346,34 @@ button.zac-set-tab.active {
 }
 
 #zac-fab .zac-sc-quick-row {
-  padding: 4px 10px 2px;
+  padding: 6px 10px 8px;
 }
 
 #zac-fab input.zac-sc-quick-input {
   appearance: none !important;
   -moz-appearance: none !important;
   width: 100%;
-  height: 27px;
-  padding: 0 10px;
+  height: 30px;
+  padding: 0 12px;
   border-radius: 999px;
-  border: 1px solid var(--zac-border-strong, rgba(255, 255, 255, 0.12));
-  background: color-mix(in srgb, var(--zac-card, #141417) 75%, #000000);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.04);
   color: var(--zac-text, #f4f4f6);
-  font-size: 11px;
+  font-size: 11.5px;
   outline: none;
   box-sizing: border-box;
-  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+}
+
+#zac-fab.zac-fab-light input.zac-sc-quick-input {
+  border-color: rgba(0, 0, 0, 0.1);
+  background: rgba(0, 0, 0, 0.035);
 }
 
 #zac-fab input.zac-sc-quick-input:focus {
-  border-color: var(--zac-accent, #8b7cff);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--zac-accent, #8b7cff) 24%, transparent);
+  border-color: color-mix(in srgb, var(--zac-accent, #f2f2f2) 48%, rgba(255, 255, 255, 0.2));
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--zac-accent, #f2f2f2) 16%, transparent);
 }
 
 #zac-fab input.zac-sc-quick-input::placeholder {

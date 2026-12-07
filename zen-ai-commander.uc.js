@@ -6472,88 +6472,182 @@
     }
   }
 
-  // ---------------- Voice Engine & Animated Dot-Circle Orb ----------------
+  // ---------------- Voice Engine & 3D Fibonacci Dot-Sphere Orb ----------------
 
-  function buildDotCircleOrbSvg(size = 76) {
-    const svg = document.createElementNS(SVG_NS, "svg");
-    svg.setAttribute("viewBox", "0 0 88 88");
-    svg.setAttribute("width", String(size));
-    svg.setAttribute("height", String(size));
-    svg.setAttribute("class", "zac-dot-orb-svg");
-    svg.setAttribute("aria-hidden", "true");
+  let orbSphereRafId = null;
+  let orbAudioTarget = 0;
+  let orbAudioSmoothed = 0;
+  let fabVoiceCaptionText = null;
 
-    const cx = 44;
-    const cy = 44;
+  function parseAccentRgb(hexStr) {
+    const clean = String(hexStr || "").trim().replace(/^#/, "");
+    if (/^[0-9a-f]{6}$/i.test(clean)) {
+      return [
+        parseInt(clean.slice(0, 2), 16),
+        parseInt(clean.slice(2, 4), 16),
+        parseInt(clean.slice(4, 6), 16)
+      ];
+    }
+    return [242, 242, 246];
+  }
 
-    const outerGroup = document.createElementNS(SVG_NS, "g");
-    outerGroup.setAttribute("class", "zac-orb-ring zac-orb-ring-outer");
-    const outerCount = 18;
-    const outerR = 30;
-    for (let i = 0; i < outerCount; i++) {
-      const angle = (i / outerCount) * Math.PI * 2;
-      const dot = document.createElementNS(SVG_NS, "circle");
-      dot.setAttribute("class", "zac-orb-dot zac-orb-dot-outer");
-      dot.setAttribute("cx", (cx + outerR * Math.cos(angle)).toFixed(2));
-      dot.setAttribute("cy", (cy + outerR * Math.sin(angle)).toFixed(2));
-      dot.setAttribute("r", "2.6");
-      dot.dataset.angle = angle.toFixed(4);
-      dot.dataset.baseR = String(outerR);
-      dot.style.animationDelay = `${(i * 0.08).toFixed(2)}s`;
-      outerGroup.append(dot);
+  function stopOrbSphereLoop() {
+    if (orbSphereRafId !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(orbSphereRafId);
+      orbSphereRafId = null;
+    }
+  }
+
+  function buildDotCircleOrbSvg(size = 112) {
+    stopOrbSphereLoop();
+    const dpr = 2;
+    const canvas = make("canvas", {
+      class: "zac-dot-orb-canvas",
+      width: String(size * dpr),
+      height: String(size * dpr),
+      "aria-hidden": "true"
+    });
+    canvas.style.width = `${size}px`;
+    canvas.style.height = `${size}px`;
+
+    // Precompute 180 evenly-distributed Fibonacci sphere points
+    const N = 180;
+    const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+    const points = [];
+    for (let i = 0; i < N; i++) {
+      const y = 1 - ((i + 0.5) / N) * 2; // 1 to -1
+      const radiusAtY = Math.sqrt(Math.max(0, 1 - y * y));
+      const theta = goldenAngle * i;
+      points.push({
+        x: Math.cos(theta) * radiusAtY,
+        y,
+        z: Math.sin(theta) * radiusAtY,
+        phase: (i * 0.37) % (Math.PI * 2)
+      });
     }
 
-    const innerGroup = document.createElementNS(SVG_NS, "g");
-    innerGroup.setAttribute("class", "zac-orb-ring zac-orb-ring-inner");
-    const innerCount = 10;
-    const innerR = 17;
-    for (let i = 0; i < innerCount; i++) {
-      const angle = (i / innerCount) * Math.PI * 2;
-      const dot = document.createElementNS(SVG_NS, "circle");
-      dot.setAttribute("class", "zac-orb-dot zac-orb-dot-inner");
-      dot.setAttribute("cx", (cx + innerR * Math.cos(angle)).toFixed(2));
-      dot.setAttribute("cy", (cy + innerR * Math.sin(angle)).toFixed(2));
-      dot.setAttribute("r", "1.9");
-      dot.dataset.angle = angle.toFixed(4);
-      dot.dataset.baseR = String(innerR);
-      dot.style.animationDelay = `${(i * 0.12).toFixed(2)}s`;
-      innerGroup.append(dot);
-    }
+    const ctx = canvas.getContext?.("2d");
+    if (!ctx) return canvas;
 
-    const coreDot = document.createElementNS(SVG_NS, "circle");
-    coreDot.setAttribute("class", "zac-orb-core");
-    coreDot.setAttribute("cx", String(cx));
-    coreDot.setAttribute("cy", String(cy));
-    coreDot.setAttribute("r", "4.2");
+    let rotY = 0;
+    let lastTs = performance.now();
+    const projected = new Array(N);
 
-    svg.append(outerGroup, innerGroup, coreDot);
-    return svg;
+    const renderFrame = (now) => {
+      if (instanceAbort.signal.aborted || !canvas.isConnected) {
+        orbSphereRafId = null;
+        return;
+      }
+      const dt = Math.min(0.05, Math.max(0.004, (now - lastTs) / 1000));
+      lastTs = now;
+
+      const isThinking = Boolean(isBusy || voiceState === "transcribing");
+      const isListening = voiceState === "listening";
+      const isSpeaking = voiceState === "speaking";
+
+      const spinSpeed = isThinking ? 1.15 : isListening ? 0.95 : isSpeaking ? 0.78 : 0.28;
+      rotY += dt * spinSpeed;
+      const t = now * 0.001;
+      const rotX = 0.26 + Math.sin(t * 0.45) * 0.09;
+
+      orbAudioSmoothed += (orbAudioTarget - orbAudioSmoothed) * 0.18;
+      const lvl = orbAudioSmoothed;
+
+      const w = canvas.width;
+      const h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
+
+      const cx = w / 2;
+      const cy = h / 2;
+      const baseR = w * 0.365;
+      const cosY = Math.cos(rotY);
+      const sinY = Math.sin(rotY);
+      const cosX = Math.cos(rotX);
+      const sinX = Math.sin(rotX);
+
+      const isLight = Boolean(fabWrap?.classList.contains("zac-fab-light"));
+      const accentHex = getConfig().accent || "#F2F2F2";
+      const [ar, ag, ab] = parseAccentRgb(accentHex);
+      const accentBlend = isListening ? 0.55 : isSpeaking ? 0.45 : isThinking ? 0.22 : 0.16;
+
+      const baseRgb = isLight ? [26, 26, 32] : [244, 244, 248];
+      const cr = Math.round(baseRgb[0] * (1 - accentBlend) + ar * accentBlend);
+      const cg = Math.round(baseRgb[1] * (1 - accentBlend) + ag * accentBlend);
+      const cb = Math.round(baseRgb[2] * (1 - accentBlend) + ab * accentBlend);
+
+      const waveCenterY = isThinking ? Math.sin(t * 1.9) * 0.24 : Math.sin(t * 0.9) * 0.12;
+
+      for (let i = 0; i < N; i++) {
+        const p = points[i];
+        // Subtle audio / thinking radial breathing
+        const ripple = (isListening || isSpeaking)
+          ? 1 + lvl * 0.16 * (0.6 + 0.4 * Math.sin(t * 7 + p.phase))
+          : isThinking
+            ? 1 + 0.035 * Math.sin(t * 3.4 + p.y * 4.2)
+            : 1 + 0.015 * Math.sin(t * 1.6 + p.phase);
+
+        const px = p.x * ripple;
+        const py = p.y * ripple;
+        const pz = p.z * ripple;
+
+        // Rotate Y then X
+        const x1 = px * cosY - pz * sinY;
+        const z1 = px * sinY + pz * cosY;
+        const y2 = py * cosX - z1 * sinX;
+        const z2 = py * sinX + z1 * cosX;
+
+        const persp = 2.65 / (2.65 - z2);
+        const sx = cx + x1 * baseR * persp;
+        const sy = cy + y2 * baseR * persp;
+        const depth = Math.max(0, Math.min(1, (z2 + 1) * 0.5)); // 0 back -> 1 front
+
+        // Luminous equator band highlight (signature 3D dot-sphere look)
+        const bandDist = Math.abs(y2 - waveCenterY);
+        const bandBoost = Math.exp(-(bandDist * bandDist) / 0.13);
+
+        const dotR = (0.72 + Math.pow(depth, 1.35) * 1.55 + bandBoost * depth * (isThinking ? 1.1 : 0.72) + lvl * 0.65) * dpr;
+        const alpha = Math.min(
+          1,
+          0.08 + Math.pow(depth, 2.0) * 0.62 + bandBoost * Math.pow(depth, 1.2) * (isThinking ? 0.42 : 0.28) + lvl * 0.18
+        );
+
+        projected[i] = { sx, sy, z2, dotR, alpha, bandBoost, depth };
+      }
+
+      projected.sort((a, b) => a.z2 - b.z2);
+
+      for (let i = 0; i < N; i++) {
+        const d = projected[i];
+        // Front-band dots pop crisp pure white (dark in light mode) for high-contrast depth
+        const highlight = d.bandBoost * d.depth;
+        const r = Math.round(cr + (baseRgb[0] - cr) * highlight * 0.75);
+        const g = Math.round(cg + (baseRgb[1] - cg) * highlight * 0.75);
+        const b = Math.round(cb + (baseRgb[2] - cb) * highlight * 0.75);
+        ctx.fillStyle = `rgba(${r},${g},${b},${d.alpha.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(d.sx, d.sy, d.dotR, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      orbSphereRafId = requestAnimationFrame(renderFrame);
+    };
+
+    orbSphereRafId = requestAnimationFrame(renderFrame);
+    return canvas;
   }
 
   function updateOrbAudioReactive(level = 0) {
-    if (!fabVoiceOrb) return;
     const clamped = Math.max(0, Math.min(1, Number(level) || 0));
+    orbAudioTarget = clamped;
     fabWrap?.style.setProperty("--zac-voice-level", clamped.toFixed(3));
-    const cx = 44;
-    const cy = 44;
-    const now = Date.now() / 180;
-    const outerDots = fabVoiceOrb.querySelectorAll(".zac-orb-dot-outer");
-    outerDots.forEach((dot, idx) => {
-      const a = Number(dot.dataset.angle) || 0;
-      const wave = Math.sin(now + idx * 0.65) * 2.2 * clamped;
-      const rad = 30 + clamped * 6.5 + wave;
-      dot.setAttribute("cx", (cx + rad * Math.cos(a)).toFixed(2));
-      dot.setAttribute("cy", (cy + rad * Math.sin(a)).toFixed(2));
-      dot.setAttribute("r", (2.5 + clamped * 1.35).toFixed(2));
-    });
-    const innerDots = fabVoiceOrb.querySelectorAll(".zac-orb-dot-inner");
-    innerDots.forEach((dot, idx) => {
-      const a = Number(dot.dataset.angle) || 0;
-      const wave = Math.cos(now * 1.2 + idx * 0.8) * 1.8 * clamped;
-      const rad = 17 + clamped * 4.2 + wave;
-      dot.setAttribute("cx", (cx + rad * Math.cos(a)).toFixed(2));
-      dot.setAttribute("cy", (cy + rad * Math.sin(a)).toFixed(2));
-      dot.setAttribute("r", (1.8 + clamped * 0.9).toFixed(2));
-    });
+  }
+
+  function setOrbCaptionText(text, showShimmer = false) {
+    if (fabVoiceCaptionText) fabVoiceCaptionText.textContent = text;
+    else if (fabVoiceCaption) fabVoiceCaption.textContent = text;
+    if (fabVoiceCaption) {
+      fabVoiceCaption.classList.toggle("zac-caption-shimmer", Boolean(showShimmer));
+    }
   }
 
   function setVoiceState(nextState, caption = "") {
@@ -6571,13 +6665,12 @@
       composerMicBtn.classList.toggle("active", voiceState === "listening");
       composerMicBtn.replaceChildren(icon(voiceState === "listening" ? "stop" : "mic", 12));
     }
-    if (fabVoiceCaption) {
-      if (caption) fabVoiceCaption.textContent = caption;
-      else if (voiceState === "listening") fabVoiceCaption.textContent = "Listening… speak now";
-      else if (voiceState === "transcribing") fabVoiceCaption.textContent = "Understanding voice…";
-      else if (voiceState === "speaking") fabVoiceCaption.textContent = "Speaking reply… (click orb to stop)";
-      else fabVoiceCaption.textContent = "Click orb or mic to talk";
-    }
+    if (caption) setOrbCaptionText(caption, voiceState !== "idle");
+    else if (voiceState === "listening") setOrbCaptionText("Listening", true);
+    else if (voiceState === "transcribing") setOrbCaptionText("Thinking", true);
+    else if (voiceState === "speaking") setOrbCaptionText("Speaking", true);
+    else setOrbCaptionText(isBusy ? "Thinking" : "Click orb to talk", isBusy);
+
     if (voiceState === "listening") {
       setFabStatus("Listening…");
     } else if (voiceState === "transcribing") {
@@ -7360,8 +7453,10 @@
           fabHeadActionBtn.title = "Stop AI";
         }
         setFabStatus("Thinking…");
+        if (voiceState === "idle") setOrbCaptionText("Thinking", true);
       } else {
         updateSidebarControllerIdle();
+        if (voiceState === "idle") setOrbCaptionText("Click orb to talk", false);
       }
     }
   }
@@ -7481,15 +7576,19 @@
     const progressTrack = make("div", { class: "zac-sc-progress" });
     progressTrack.append(make("div", { class: "zac-sc-progress-fill" }));
 
-    // ---- Animated Dot-Circle Voice Orb Stage (expands when voice is active or hovering) ----
+    // ---- 3D Fibonacci Dot-Sphere Stage on Matte Dot-Grid Surface ----
     fabVoiceStage = make("div", { class: "zac-voice-stage" });
     fabVoiceOrb = make("button", { class: "zac-voice-orb-btn", type: "button", title: "Click to talk or stop voice" });
-    fabVoiceOrb.append(buildDotCircleOrbSvg(72));
+    fabVoiceOrb.append(buildDotCircleOrbSvg(112));
     fabVoiceOrb.addEventListener("click", (e) => {
       e.stopPropagation();
       toggleVoiceInput();
     }, { signal: instanceAbort.signal });
-    fabVoiceCaption = make("div", { class: "zac-voice-caption", text: "Click orb or mic to talk" });
+    fabVoiceCaption = make("div", { class: "zac-voice-caption" });
+    fabVoiceCaptionText = make("span", { class: "zac-voice-caption-text", text: "Click orb to talk" });
+    const thinkingDots = make("span", { class: "zac-thinking-dots", "aria-hidden": "true" });
+    thinkingDots.append(make("i"), make("i"), make("i"));
+    fabVoiceCaption.append(fabVoiceCaptionText, thinkingDots);
     fabVoiceStage.append(fabVoiceOrb, fabVoiceCaption);
 
     // Inline Permission / Confirmation Slot (auto-expands & locks card when AI requests approval)
@@ -7517,7 +7616,7 @@
     fabQuickInput.addEventListener("click", (e) => e.stopPropagation(), { signal: instanceAbort.signal });
     quickForm.append(fabQuickInput);
 
-    expandInner.append(fabVoiceStage, fabConfirmSlot, quickForm, head, progressTrack);
+    expandInner.append(head, fabVoiceStage, fabConfirmSlot, quickForm, progressTrack);
     expandWrap.append(expandInner);
 
     // ---- Compact Pill Control Row (always visible in Zen Sidebar, matches Zen Media Controller) ----
@@ -10326,6 +10425,7 @@
   let injectRetryTimer = null;
 
   window.__zacCleanup = () => {
+    try { stopOrbSphereLoop(); } catch {}
     try { stopVoiceAll(); } catch {}
     try { activeAbort?.abort(); } catch {}
     try { instanceAbort.abort(); } catch {}
