@@ -294,7 +294,12 @@ test("Voice engine, free neural TTS & animated dot-circle orb helpers exist clea
   assert(ucSource.includes("function buildDotCircleOrbSvg("), "Missing buildDotCircleOrbSvg");
   assert(ucSource.includes("function toggleVoiceInput("), "Missing toggleVoiceInput");
   assert(ucSource.includes("function stopVoiceAll("), "Missing stopVoiceAll");
-  assert(ucSource.includes("gemini-2.5-flash-preview-tts"), "Missing free Gemini neural TTS model");
+  assert(ucSource.includes("const MODEL_CONFIG = {"), "Missing centralized MODEL_CONFIG");
+  assert(ucSource.includes("gemini-3.8-flash-tts"), "Missing Gemini 3.8 Flash TTS model");
+  assert(ucSource.includes("gemini-3.8-flash-lite-tts"), "Missing Gemini 3.8 Flash-Lite TTS fallback model");
+  assert(ucSource.includes("gemini-3.5-flash-lite"), "Missing Gemini 3.5 Flash-Lite chat/STT model");
+  assert(!ucSource.includes("gemini-2.5-flash-preview-tts"), "Stale deprecated gemini-2.5-flash-preview-tts reference found");
+  assert(!ucSource.includes('"gemini-2.0-flash"'), "Stale gemini-2.0-flash reference found");
   assert(ucSource.includes("function synthesizeFreeGoogleTtsChunk("), "Missing zero-key free Google TTS fallback");
   assert(ucSource.includes("function playPipelinedTts("), "Missing pipelined low-latency TTS player");
   assert(cssSource.includes("@keyframes zac-orb-spin"), "Missing dot-circle orb keyframes");
@@ -363,6 +368,131 @@ test("v1.0.0: Streaming sentence extractor, YT captions parser, safe backup & th
   const theme = JSON.parse(fs.readFileSync(path.join(root, "theme.json"), "utf8"));
   assert.strictEqual(theme.version, "1.0.0");
   assert.strictEqual(theme.id, "zen-ai-commander");
+});
+
+test("Phase 0: 404/model-not-found fallback detection & RIFF WAV safeguard", () => {
+  const errMatch = ucSource.match(/function isModelNotFoundError\(status, msg\) \{[\s\S]*?\n  \}/);
+  assert(errMatch, "isModelNotFoundError not found");
+  const isModelNotFoundError = new Function(`${errMatch[0]}; return isModelNotFoundError;`)();
+  assert.strictEqual(isModelNotFoundError(404, "Not Found"), true);
+  assert.strictEqual(isModelNotFoundError(400, "models/gemini-2.5-flash-preview-tts is not found for API version v1beta"), true);
+  assert.strictEqual(isModelNotFoundError(400, "NOT_FOUND: model does not exist"), true);
+  assert.strictEqual(isModelNotFoundError(429, "Resource exhausted"), false);
+  assert.strictEqual(isModelNotFoundError(500, "Internal error"), false);
+
+  const wavMatch = ucSource.match(/function pcm16ToWavBytes\(pcmBytes[\s\S]*?\n  \}/);
+  const resMatch = ucSource.match(/function resolveGeminiTtsAudioBytes\(rawBytes, mime\) \{[\s\S]*?\n  \}/);
+  assert(wavMatch && resMatch, "resolveGeminiTtsAudioBytes not found");
+  const resolveGeminiTtsAudioBytes = new Function(`${wavMatch[0]}; ${resMatch[0]}; return resolveGeminiTtsAudioBytes;`)();
+
+  // Already-RIFF WAV bytes must NOT be double-wrapped even if MIME falls back to L16
+  const riffSample = new Uint8Array([0x52, 0x49, 0x46, 0x46, 36, 0, 0, 0, 0x57, 0x41, 0x56, 0x45, 1, 2, 3, 4]);
+  const wavOut = resolveGeminiTtsAudioBytes(riffSample, "audio/L16;codec=pcm;rate=24000");
+  assert.strictEqual(wavOut.type, "audio/wav");
+  assert.strictEqual(wavOut.bytes.byteLength, riffSample.byteLength, "RIFF WAV should not be double-wrapped");
+
+  // Headerless PCM should be wrapped into 44-byte RIFF WAV
+  const pcmOut = resolveGeminiTtsAudioBytes(new Uint8Array([1, 2, 3, 4]), "audio/L16;codec=pcm;rate=24000");
+  assert.strictEqual(pcmOut.type, "audio/wav");
+  assert.strictEqual(pcmOut.bytes.byteLength, 48, "Raw PCM should be wrapped with 44-byte WAV header");
+});
+
+test("Memory v2: migration, Jaccard dedup/update, and relevance + domain scoring", () => {
+  const fnBlock = [
+    ucSource.match(/const MAX_USER_MEMORIES = \d+;/)[0],
+    ucSource.match(/const MEMORY_CATEGORIES = \[[\s\S]*?\];/)[0],
+    ucSource.match(/function tokenizeForMemory\(text\) \{[\s\S]*?\n  \}/)[0],
+    ucSource.match(/function memorySimilarity\(a, b\) \{[\s\S]*?\n  \}/)[0],
+    ucSource.match(/function normalizeMemoryEntry\(item[\s\S]*?\n  \}/)[0],
+    ucSource.match(/function upsertMemoryEntry\(entries, input\) \{[\s\S]*?\n  \}/)[0],
+    ucSource.match(/function selectRelevantMemories\(entries[\s\S]*?\n  \}/)[0]
+  ].join("\n");
+  const mem = new Function(`${fnBlock}; return { normalizeMemoryEntry, upsertMemoryEntry, selectRelevantMemories };`)();
+
+  // v1 string migration
+  const migrated = mem.normalizeMemoryEntry("Prefer concise Sinhlish replies");
+  assert.strictEqual(migrated.text, "Prefer concise Sinhlish replies");
+  assert.strictEqual(migrated.category, "fact");
+
+  // Dedup/update in place on high overlap
+  let entries = [mem.normalizeMemoryEntry({ text: "Always use React and Tailwind for dashboard project", category: "project" })];
+  const up = mem.upsertMemoryEntry(entries, { text: "Always use React and Tailwind CSS for dashboard project", category: "project", tags: ["frontend"] });
+  assert.strictEqual(up.updated, true, "High-overlap memory should update in-place");
+  assert.strictEqual(up.entries.length, 1);
+
+  // Domain + pinned relevance retrieval
+  const pool = [
+    mem.normalizeMemoryEntry({ text: "Always reply concisely", category: "preference", pinned: true }),
+    mem.normalizeMemoryEntry({ text: "Check Actions tab first on GitHub", category: "site", domain: "github.com" }),
+    ...Array.from({ length: 15 }, (_, i) => mem.normalizeMemoryEntry({ text: `Unrelated note number ${i}`, category: "fact" }))
+  ];
+  const selected = mem.selectRelevantMemories(pool, "open pull requests", "https://github.com/user/repo", 5);
+  assert(selected.some((e) => e.pinned), "Pinned memory must always be included");
+  assert(selected.some((e) => e.domain === "github.com"), "Site memory matching active hostname must surface");
+});
+
+test("Web Search v2: URL canonicalization, Bing RSS parser, and clean HTML extraction", () => {
+  const fnBlock = [
+    ucSource.match(/function canonicalizeSearchUrl\(rawUrl\) \{[\s\S]*?\n  \}/)[0],
+    ucSource.match(/function decodeHtmlEntitiesBasic\(str\) \{[\s\S]*?\n  \}/)[0],
+    ucSource.match(/function parseBingRssXml\(xmlText[\s\S]*?\n  \}/)[0],
+    ucSource.match(/function extractReadableHtmlText\(html[\s\S]*?\n  \}/)[0],
+    ucSource.match(/function wrapUntrustedPageContent\(text[\s\S]*?\n  \}/)[0]
+  ].join("\n");
+  const ws = new Function(`${fnBlock}; return { canonicalizeSearchUrl, parseBingRssXml, extractReadableHtmlText, wrapUntrustedPageContent };`)();
+
+  assert.strictEqual(
+    ws.canonicalizeSearchUrl("https://example.com/post/?utm_source=twitter&id=42#top"),
+    "https://example.com/post/?id=42"
+  );
+
+  const rss = `<rss><channel><item><title>Zen Browser &amp; AI</title><link>https://zen-browser.app/docs</link><description>Fast browser guide</description></item></channel></rss>`;
+  const items = ws.parseBingRssXml(rss, 5);
+  assert.strictEqual(items.length, 1);
+  assert.strictEqual(items[0].title, "Zen Browser & AI");
+  assert.strictEqual(items[0].url, "https://zen-browser.app/docs");
+
+  const html = `<html><body><nav>Menu</nav><script>alert(1)</script><article><h1>Title</h1><p>Main article body.</p></article><footer>Copyright</footer></body></html>`;
+  const extracted = ws.extractReadableHtmlText(html, 500);
+  assert(extracted.includes("Main article body."), "Should extract article body");
+  assert(!extracted.includes("alert(1)"), "Should strip script tags");
+  assert(!extracted.includes("Menu"), "Should strip nav tags");
+
+  const wrapped = ws.wrapUntrustedPageContent("Hello", "https://example.com");
+  assert(wrapped.startsWith('<untrusted_page_content source="https://example.com">'));
+});
+
+test("Browser Automation v2: DOM diff, wait_for(gone/urlContains), hit_test, and Sinhala RISKY_CLICK_RE", () => {
+  const diffMatch = ucSource.match(/function formatCompactDomDiff\(prevElements, nextElements\) \{[\s\S]*?\n  \}/);
+  assert(diffMatch, "formatCompactDomDiff not found");
+  const formatCompactDomDiff = new Function(`${diffMatch[0]}; return formatCompactDomDiff;`)();
+
+  const prev = Array.from({ length: 12 }, (_, i) => ({
+    ref: `e${i + 1}`, fp: `button||btn ${i + 1}|1x1`, tag: "button", label: `Btn ${i + 1}`
+  }));
+  const next = [
+    ...prev,
+    { ref: "e13", fp: "button||save playlist|2x2", tag: "button", label: "Save Playlist", inDialog: true }
+  ];
+  const diff = formatCompactDomDiff(prev, next);
+  assert(diff && diff.includes("DOM DIFF (1 added, 0 changed, 0 removed"), "Expected concise DOM diff");
+  assert(diff.includes('+ [e13] button "Save Playlist"'), "Added element missing from diff");
+
+  const riskyMatch = ucSource.match(/const RISKY_CLICK_RE = (\/[\s\S]*?\/i);/);
+  assert(riskyMatch, "RISKY_CLICK_RE not found");
+  const RISKY_CLICK_RE = new Function(`return ${riskyMatch[1]};`)();
+  assert.strictEqual(RISKY_CLICK_RE.test("Delete account"), true);
+  assert.strictEqual(RISKY_CLICK_RE.test("ගෙවන්න"), true, "Sinhala payment button should trigger confirmation");
+  assert.strictEqual(RISKY_CLICK_RE.test("මකන්න"), true, "Sinhala delete button should trigger confirmation");
+
+  const page = createMockPage();
+  const waitUrl = page.runAgent({ mode: "act", action: "wait_for", urlContains: "music.youtube.com" });
+  assert.strictEqual(waitUrl.ok, true);
+  assert.strictEqual(waitUrl.matched, true);
+
+  const waitGone = page.runAgent({ mode: "act", action: "wait_for", gone: "Nonexistent Spinner" });
+  assert.strictEqual(waitGone.ok, true);
+  assert.strictEqual(waitGone.matched, true);
 });
 
 console.log(`\nSummary: ${passed} passed, ${failed} failed`);

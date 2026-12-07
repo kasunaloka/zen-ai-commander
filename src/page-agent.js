@@ -51,6 +51,22 @@
           return r.width > 2 && r.height > 2;
         };
 
+        const frameOffsetMap = new WeakMap();
+
+        const getElementRectInTop = (el) => {
+          const r = el.getBoundingClientRect();
+          const off = frameOffsetMap.get(el);
+          if (!off) return r;
+          return {
+            left: r.left + off.dx,
+            top: r.top + off.dy,
+            right: r.right + off.dx,
+            bottom: r.bottom + off.dy,
+            width: r.width,
+            height: r.height
+          };
+        };
+
         const clearAllRefs = (root) => {
           if (!root) return;
           try {
@@ -61,6 +77,11 @@
             const all = root.querySelectorAll("*");
             for (const el of all) {
               if (el.shadowRoot) clearAllRefs(el.shadowRoot);
+              if ((el.tagName || "").toUpperCase() === "IFRAME") {
+                try {
+                  if (el.contentDocument) clearAllRefs(el.contentDocument);
+                } catch {}
+              }
             }
           } catch {}
         };
@@ -87,22 +108,35 @@
           }
         };
 
-        const collectElements = (root, out, seen) => {
-          if (!root) return;
+        const collectElements = (root, out, seen, offsetX = 0, offsetY = 0, depth = 0) => {
+          if (!root || depth > 4) return;
           let nodes = [];
           try { nodes = root.querySelectorAll(INTERACTIVE_SEL); } catch {}
           for (const el of nodes) {
-            if (!seen.has(el) && isVisible(el)) { seen.add(el); out.push(el); }
+            if (!seen.has(el) && isVisible(el)) {
+              seen.add(el);
+              if (offsetX || offsetY) frameOffsetMap.set(el, { dx: offsetX, dy: offsetY });
+              out.push(el);
+            }
           }
           let all = [];
           try { all = root.querySelectorAll("*"); } catch {}
           for (const el of all) {
-            if (el.shadowRoot) collectElements(el.shadowRoot, out, seen);
+            if (el.shadowRoot) collectElements(el.shadowRoot, out, seen, offsetX, offsetY, depth + 1);
+            if ((el.tagName || "").toUpperCase() === "IFRAME" && isVisible(el)) {
+              try {
+                const subDoc = el.contentDocument;
+                if (subDoc) {
+                  const fr = el.getBoundingClientRect();
+                  collectElements(subDoc, out, seen, offsetX + fr.left, offsetY + fr.top, depth + 1);
+                }
+              } catch {}
+            }
           }
         };
 
-        const findByRef = (root, ref) => {
-          if (!root) return null;
+        const findByRef = (root, ref, depth = 0) => {
+          if (!root || depth > 4) return null;
           let found = null;
           try { found = root.querySelector('[data-zac-ref="' + ref + '"]'); } catch {}
           if (found) return found;
@@ -110,8 +144,16 @@
           try { all = root.querySelectorAll("*"); } catch {}
           for (const el of all) {
             if (el.shadowRoot) {
-              found = findByRef(el.shadowRoot, ref);
+              found = findByRef(el.shadowRoot, ref, depth + 1);
               if (found) return found;
+            }
+            if ((el.tagName || "").toUpperCase() === "IFRAME") {
+              try {
+                if (el.contentDocument) {
+                  found = findByRef(el.contentDocument, ref, depth + 1);
+                  if (found) return found;
+                }
+              } catch {}
             }
           }
           return null;
@@ -159,15 +201,57 @@
         };
 
         const deepElementFromPoint = (x, y) => {
-          let el = doc.elementFromPoint ? doc.elementFromPoint(x, y) : null;
+          let curDoc = doc;
+          let cx = x;
+          let cy = y;
+          let el = curDoc.elementFromPoint ? curDoc.elementFromPoint(cx, cy) : null;
           let guard = 0;
-          while (el && el.shadowRoot && el.shadowRoot.elementFromPoint && guard++ < 8) {
-            const inner = el.shadowRoot.elementFromPoint(x, y);
-            if (!inner || inner === el) break;
-            el = inner;
+          while (el && guard++ < 8) {
+            if (el.shadowRoot && el.shadowRoot.elementFromPoint) {
+              const inner = el.shadowRoot.elementFromPoint(cx, cy);
+              if (inner && inner !== el) { el = inner; continue; }
+            }
+            if ((el.tagName || "").toUpperCase() === "IFRAME") {
+              try {
+                const subDoc = el.contentDocument;
+                if (subDoc && subDoc.elementFromPoint) {
+                  const fr = el.getBoundingClientRect();
+                  cx -= fr.left;
+                  cy -= fr.top;
+                  const inner = subDoc.elementFromPoint(cx, cy);
+                  if (inner) { curDoc = subDoc; el = inner; continue; }
+                }
+              } catch {}
+            }
+            break;
           }
           return el;
         };
+
+        if (req.mode === "hit_test") {
+          const x = Number(req.x);
+          const y = Number(req.y);
+          if (!Number.isFinite(x) || !Number.isFinite(y)) {
+            send({ ok: false, error: "hit_test requires numeric x and y." });
+            return;
+          }
+          const ptEl = deepElementFromPoint(x, y);
+          if (!ptEl) {
+            send({ ok: true, found: false });
+            return;
+          }
+          const lbl = getLabel(ptEl);
+          send({
+            ok: true,
+            found: true,
+            tag: (ptEl.tagName || "").toLowerCase(),
+            role: ptEl.getAttribute?.("role") || "",
+            label: lbl,
+            near: getRowContext(ptEl, lbl),
+            inForm: Boolean(ptEl.closest && ptEl.closest("form"))
+          });
+          return;
+        }
 
         if (req.mode === "som_clear") {
           const old = doc.getElementById("zac-som-overlay");
@@ -546,7 +630,7 @@
             const near = getRowContext(el, label);
             if (q && !(label + " " + near + " " + placeholder + " " + tag + " " + val).toLowerCase().includes(q)) continue;
 
-            const r = el.getBoundingClientRect();
+            const r = getElementRectInTop(el);
             const cx = Math.round(r.left + r.width / 2);
             const cy = Math.round(r.top + r.height / 2);
             // Deduplicate nested interactive wrappers occupying the exact same button box with same label
@@ -691,21 +775,34 @@
 
           if (action === "wait_for") {
             const needle = String(req.text || "").trim().toLowerCase();
-            const timeoutMs = Math.max(500, Math.min(6000, Number(req.ms) || 3500));
+            const goneNeedle = String(req.gone || "").trim().toLowerCase();
+            const urlNeedle = String(req.urlContains || "").trim().toLowerCase();
+            const selNeedle = String(req.selector || "").trim();
+            const timeoutMs = Math.max(500, Math.min(8000, Number(req.ms) || 3500));
             const start = Date.now();
             const check = () => {
               let matched = false;
-              if (needle) {
+              if (urlNeedle) {
+                matched = String((win.location && win.location.href) || "").toLowerCase().includes(urlNeedle);
+              } else if (goneNeedle) {
+                const bodyText = String((doc.body && doc.body.innerText) || "").toLowerCase();
+                matched = !bodyText.includes(goneNeedle);
+              } else if (selNeedle) {
+                try {
+                  const node = doc.querySelector(selNeedle);
+                  matched = Boolean(node && isVisible(node));
+                } catch {}
+              } else if (needle) {
                 const bodyText = String((doc.body && doc.body.innerText) || "").toLowerCase();
                 if (bodyText.includes(needle)) matched = true;
               } else {
                 try { matched = Array.from(doc.querySelectorAll(DIALOG_SEL)).some(isVisible); } catch {}
               }
               if (matched || (Date.now() - start) >= timeoutMs) {
-                send({ ok: true, action: "wait_for", text: req.text || "dialog", matched, elapsedMs: Date.now() - start });
+                send({ ok: true, action: "wait_for", text: req.text || req.gone || req.urlContains || req.selector || "dialog", matched, elapsedMs: Date.now() - start });
                 return;
               }
-              win.setTimeout(check, 180);
+              win.setTimeout(check, 160);
             };
             check();
             return;
@@ -776,18 +873,54 @@
             const wantTag = parts[0] || "";
             const wantRole = parts[1] || "";
             const wantLbl = parts[2] || "";
+            const hasNear = parts.length >= 5;
+            const wantNear = hasNear ? (parts[3] || "") : "";
+            const gridStr = parts[parts.length - 1] || "";
+            const gm = gridStr.match(/^(\d+)x(\d+)$/);
+            const wantGx = gm ? Number(gm[1]) : null;
+            const wantGy = gm ? Number(gm[2]) : null;
+
             const candidates = [];
             collectElements(doc, candidates, new Set());
+            let bestEl = null;
+            let bestScore = 0;
+
             for (const c of candidates) {
               const cTag = (c.tagName || "").toLowerCase();
               if (wantTag && cTag !== wantTag) continue;
               const cRole = String(c.getAttribute("role") || "").toLowerCase();
               if (wantRole && cRole !== wantRole) continue;
-              const cLbl = getLabel(c).toLowerCase().replace(/\s+/g, " ").trim().slice(0, 48);
-              if (wantLbl && cLbl === wantLbl) {
-                c.setAttribute("data-zac-ref", ref);
-                return { el: c, recovered: true };
+              const rawLbl = getLabel(c);
+              const cLbl = rawLbl.toLowerCase().replace(/\s+/g, " ").trim().slice(0, 48);
+              const cNear = getRowContext(c, rawLbl).toLowerCase().replace(/\s+/g, " ").trim().slice(0, 48);
+
+              let score = 0;
+              const exactLbl = Boolean(wantLbl && cLbl === wantLbl);
+              const fuzzyLbl = Boolean(wantLbl && !exactLbl && cLbl && (cLbl.startsWith(wantLbl) || wantLbl.startsWith(cLbl) || cLbl.includes(wantLbl)));
+              const exactNear = Boolean(wantNear && cNear && (cNear === wantNear || cNear.includes(wantNear) || wantNear.includes(cNear)));
+
+              if (exactLbl && exactNear) score = 100;
+              else if (exactLbl && !wantNear) score = 90;
+              else if (fuzzyLbl && exactNear) score = 80;
+              else if (exactLbl) score = 55;
+              else if (fuzzyLbl && !wantNear) score = 45;
+              if (!score) continue;
+
+              if (wantGx !== null && wantGy !== null && c.getBoundingClientRect) {
+                const r = getElementRectInTop(c);
+                const gx = Math.round((r.left + r.width / 2) / 80);
+                const gy = Math.round((r.top + r.height / 2) / 80);
+                const dist = Math.abs(gx - wantGx) + Math.abs(gy - wantGy);
+                score += Math.max(0, 8 - dist * 2);
               }
+              if (score > bestScore) {
+                bestScore = score;
+                bestEl = c;
+              }
+            }
+            if (bestEl) {
+              bestEl.setAttribute("data-zac-ref", ref);
+              return { el: bestEl, recovered: true };
             }
             return { el: null, recovered: false };
           };
@@ -889,7 +1022,8 @@
             target.scrollIntoView({ block: "center", inline: "nearest" });
             const lbl = getLabel(target);
             flashEl(target, req.accent, "Clicking " + (lbl || req.ref || "element"));
-            const evOpts = { bubbles: true, cancelable: true, view: win };
+            const r = target.getBoundingClientRect ? target.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
+            const evOpts = { bubbles: true, cancelable: true, view: win, clientX: Math.round(r.left + r.width / 2), clientY: Math.round(r.top + r.height / 2) };
             try { target.dispatchEvent(new win.PointerEvent("pointerdown", evOpts)); } catch {}
             try { target.dispatchEvent(new win.MouseEvent("mousedown", evOpts)); } catch {}
             try { target.dispatchEvent(new win.PointerEvent("pointerup", evOpts)); } catch {}
@@ -920,7 +1054,23 @@
             const prevVal = target.isContentEditable ? String(target.textContent || "") : String(target.value || "");
             const nextVal = append ? (prevVal + incoming) : incoming;
             if (target.isContentEditable) {
-              target.textContent = nextVal;
+              let insertedViaExec = false;
+              try {
+                if (typeof doc.execCommand === "function") {
+                  if (!append && win.getSelection && doc.createRange) {
+                    const range = doc.createRange();
+                    range.selectNodeContents(target);
+                    const sel = win.getSelection();
+                    sel.removeAllRanges();
+                    sel.addRange(range);
+                  }
+                  try { target.dispatchEvent(new win.InputEvent("beforeinput", { bubbles: true, cancelable: true, data: incoming, inputType: "insertText" })); } catch {}
+                  insertedViaExec = Boolean(doc.execCommand("insertText", false, incoming));
+                }
+              } catch {}
+              if (!insertedViaExec || String(target.textContent || "") === prevVal) {
+                target.textContent = nextVal;
+              }
             } else {
               const proto = target.tagName === "TEXTAREA" ? win.HTMLTextAreaElement.prototype : win.HTMLInputElement.prototype;
               const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
@@ -930,8 +1080,8 @@
             target.dispatchEvent(new win.InputEvent("input", { bubbles: true, data: incoming, inputType: "insertText" }));
             target.dispatchEvent(new win.Event("change", { bubbles: true }));
             if (req.pressEnter) {
-              target.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true, cancelable: true }));
-              target.dispatchEvent(new win.KeyboardEvent("keyup", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true }));
+              target.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+              target.dispatchEvent(new win.KeyboardEvent("keyup", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true }));
               if (target.form && typeof target.form.requestSubmit === "function") {
                 try { target.form.requestSubmit(); } catch {}
               }
@@ -949,10 +1099,28 @@
           if (action === "press_key") {
             const before = capturePageState();
             const k = String(req.key || "Enter");
+            const KEY_MAP = {
+              Enter: { code: "Enter", keyCode: 13 },
+              Escape: { code: "Escape", keyCode: 27 },
+              Tab: { code: "Tab", keyCode: 9 },
+              Backspace: { code: "Backspace", keyCode: 8 },
+              Delete: { code: "Delete", keyCode: 46 },
+              ArrowUp: { code: "ArrowUp", keyCode: 38 },
+              ArrowDown: { code: "ArrowDown", keyCode: 40 },
+              ArrowLeft: { code: "ArrowLeft", keyCode: 37 },
+              ArrowRight: { code: "ArrowRight", keyCode: 39 },
+              " ": { code: "Space", keyCode: 32 },
+              Space: { code: "Space", keyCode: 32 }
+            };
+            const km = KEY_MAP[k] || { code: k.length === 1 ? "Key" + k.toUpperCase() : k, keyCode: k.length === 1 ? k.toUpperCase().charCodeAt(0) : 0 };
             const el = target || doc.activeElement || doc.body;
             flashEl(el, req.accent, "Pressing " + k);
-            el.dispatchEvent(new win.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
-            el.dispatchEvent(new win.KeyboardEvent("keyup", { key: k, bubbles: true }));
+            const kOpts = { key: k === "Space" ? " " : k, code: km.code, keyCode: km.keyCode, which: km.keyCode, bubbles: true, cancelable: true };
+            el.dispatchEvent(new win.KeyboardEvent("keydown", kOpts));
+            el.dispatchEvent(new win.KeyboardEvent("keyup", { ...kOpts, cancelable: false }));
+            if (k === "Enter" && el && el.form && typeof el.form.requestSubmit === "function") {
+              try { el.form.requestSubmit(); } catch {}
+            }
             waitDomIdle(() => {
               const verified = diffPageState(before, capturePageState());
               send({ ok: true, action: "press_key", key: k, verified });
