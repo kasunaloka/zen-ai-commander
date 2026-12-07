@@ -92,6 +92,21 @@ function createMockPage() {
       if (child.id) idMap.set(child.id, child);
       return child;
     }
+    closest(sel) {
+      let cur = this;
+      const parts = sel.split(",").map((s) => s.trim().toLowerCase());
+      while (cur) {
+        const tag = (cur.tagName || "").toLowerCase();
+        for (const p of parts) {
+          if (p === tag) return cur;
+          if (p === "[hidden]" && "hidden" in cur.attrs) return cur;
+          if (p === "[aria-hidden='true']" && cur.attrs["aria-hidden"] === "true") return cur;
+          if (p === "[role='listitem']" && cur.attrs.role === "listitem") return cur;
+        }
+        cur = cur.parentElement;
+      }
+      return null;
+    }
     remove() {
       if (this.id) idMap.delete(this.id);
     }
@@ -110,11 +125,17 @@ function createMockPage() {
   const docEl = new MockEl("html", {});
   docEl.appendChild(body);
 
+  const row1 = new MockEl("li", {}, "Akon - Lonely");
   const btnSave = new MockEl("button", { "aria-label": "Save to playlist" }, "Save to playlist");
+  row1.appendChild(btnSave);
   const inpSearch = new MockEl("input", { type: "search", placeholder: "Search songs" }, "");
   const inpPass = new MockEl("input", { type: "password", placeholder: "Password" }, "");
-  elements.push(btnSave, inpSearch, inpPass);
-  elements.forEach((e) => body.appendChild(e));
+  const oldStaleEl = new MockEl("button", { "data-zac-ref": "e1", "aria-hidden": "true" }, "Hidden Ghost");
+  elements.push(btnSave, inpSearch, inpPass, oldStaleEl);
+  body.appendChild(row1);
+  body.appendChild(inpSearch);
+  body.appendChild(inpPass);
+  body.appendChild(oldStaleEl);
 
   const doc = {
     title: "YouTube Music",
@@ -172,15 +193,17 @@ function createMockPage() {
     return reply;
   }
 
-  return { runAgent, btnSave, inpSearch, inpPass, doc, getClickedCount: () => clickedCount };
+  return { runAgent, btnSave, inpSearch, inpPass, oldStaleEl, doc, getClickedCount: () => clickedCount };
 }
 
-test("page-agent inspect assigns stable fingerprints and filters password inputs", () => {
+test("page-agent inspect assigns stable fingerprints, row context, clears stale refs & filters hidden/password", () => {
   const page = createMockPage();
   const res = page.runAgent({ mode: "inspect" });
   assert.strictEqual(res.ok, true);
-  assert.strictEqual(res.elements.length, 2, "Password input should be excluded");
+  assert.strictEqual(res.elements.length, 2, "Password and aria-hidden elements should be excluded");
+  assert.strictEqual(page.oldStaleEl.getAttribute("data-zac-ref"), null, "Old stale data-zac-ref must be cleared");
   assert.strictEqual(res.elements[0].ref, "e1");
+  assert.strictEqual(res.elements[0].near, "Akon - Lonely", "Row context should disambiguate repeated buttons");
   assert(res.elements[0].fp && res.elements[0].fp.includes("save to playlist"), "Expected stable fingerprint");
 });
 
@@ -258,6 +281,13 @@ test("formatCompactDom reduces payload size significantly vs JSON", () => {
   const compactLen = formatCompactDom(sample).length;
   const reduction = Math.round((1 - compactLen / jsonLen) * 100);
   assert(reduction >= 50, `Expected >=50% size reduction, got ${reduction}%`);
+
+  const grouped = formatCompactDom([
+    { ref: "e1", tag: "button", label: "Create", inDialog: true, inViewport: true, x: 50, y: 50 },
+    { ref: "e2", tag: "button", label: "Action menu", near: "Coldplay - Yellow", inViewport: true, x: 800, y: 200 }
+  ]);
+  assert(grouped.includes("=== OPEN DIALOG / MENU"), "Dialog section header missing");
+  assert(grouped.includes('[in: "Coldplay - Yellow"]'), "Row context [in: ...] missing");
 });
 
 console.log(`\nSummary: ${passed} passed, ${failed} failed`);

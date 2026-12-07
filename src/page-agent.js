@@ -10,17 +10,81 @@
           "button", "a[href]", "input:not([type='hidden'])", "textarea", "select",
           "[role='button']", "[role='menuitem']", "[role='option']", "[role='checkbox']",
           "[role='tab']", "[role='link']", "[role='textbox']", "[contenteditable='true']",
-          "ytd-menu-service-item-renderer", "tp-yt-paper-item", "yt-button-shape button"
+          "ytd-menu-service-item-renderer", "tp-yt-paper-item", "yt-button-shape button",
+          "ytmusic-menu-service-item-renderer", "ytmusic-menu-navigation-item-renderer",
+          "ytmusic-toggle-menu-service-item-renderer", "ytmusic-playlist-add-to-option-renderer"
         ].join(",");
 
-        const DIALOG_SEL = "[role='dialog'], [aria-modal='true'], dialog[open], tp-yt-paper-dialog, ytd-popup-container tp-yt-iron-dropdown, ytd-add-to-playlist-renderer";
+        const DIALOG_SEL = [
+          "[role='dialog']", "[role='menu']", "[role='listbox']", "[aria-modal='true']", "dialog[open]",
+          "tp-yt-paper-dialog", "tp-yt-iron-dropdown:not([aria-hidden='true'])",
+          "ytd-popup-container tp-yt-iron-dropdown", "ytd-add-to-playlist-renderer",
+          "ytmusic-popup-container tp-yt-iron-dropdown", "ytmusic-menu-popup-renderer",
+          "ytmusic-add-to-playlist-renderer", "ytmusic-playlist-form"
+        ].join(", ");
+
+        const ROW_CTX_SEL = [
+          "ytmusic-responsive-list-item-renderer",
+          "ytmusic-two-row-item-renderer",
+          "ytmusic-playlist-add-to-option-renderer",
+          "ytd-video-renderer",
+          "ytd-compact-video-renderer",
+          "ytd-playlist-panel-video-renderer",
+          "[role='listitem']",
+          "[role='row']",
+          "tr",
+          "li",
+          "article"
+        ].join(",");
 
         const isVisible = (el) => {
           if (!el || !el.getBoundingClientRect) return false;
+          if (el.closest) {
+            try {
+              const hiddenAnc = el.closest("[hidden], [inert], [aria-hidden='true']");
+              if (hiddenAnc) return false;
+            } catch {}
+          }
           const style = win.getComputedStyle(el);
           if (!style || style.display === "none" || style.visibility === "hidden" || parseFloat(style.opacity) === 0) return false;
           const r = el.getBoundingClientRect();
           return r.width > 2 && r.height > 2;
+        };
+
+        const clearAllRefs = (root) => {
+          if (!root) return;
+          try {
+            const old = root.querySelectorAll("[data-zac-ref]");
+            for (const el of old) el.removeAttribute("data-zac-ref");
+          } catch {}
+          try {
+            const all = root.querySelectorAll("*");
+            for (const el of all) {
+              if (el.shadowRoot) clearAllRefs(el.shadowRoot);
+            }
+          } catch {}
+        };
+
+        const getRowContext = (el, ownLabel) => {
+          if (!el || !el.closest) return "";
+          try {
+            const row = el.closest(ROW_CTX_SEL);
+            if (!row || row === el) return "";
+            const titleNode = row.querySelector && (
+              row.querySelector(".title, .title-column, yt-formatted-string.title, h1, h2, h3, h4, a[title], a[href]") ||
+              row.querySelector("yt-formatted-string")
+            );
+            const raw = (titleNode && (titleNode.innerText || titleNode.textContent || titleNode.getAttribute?.("title")))
+              || row.innerText
+              || row.textContent
+              || "";
+            const clean = String(raw).replace(/\s+/g, " ").trim().slice(0, 52);
+            if (!clean) return "";
+            if (ownLabel && clean.toLowerCase() === ownLabel.toLowerCase()) return "";
+            return clean;
+          } catch {
+            return "";
+          }
         };
 
         const collectElements = (root, out, seen) => {
@@ -317,6 +381,7 @@
         }
 
         if (req.mode === "inspect" || req.mode === "som_show") {
+          clearAllRefs(doc);
           const isSom = req.mode === "som_show";
           const maxEl = Math.max(10, Math.min(120, Number(req.maxElements) || (isSom ? 55 : 80)));
           const q = String(req.query || "").trim().toLowerCase();
@@ -403,6 +468,8 @@
 
           const items = [];
           const fpMap = {};
+          const dedupKeys = new Set();
+          let focusedRef = null;
           let idx = 1;
           for (const entry of ordered) {
             const el = entry.el;
@@ -415,15 +482,22 @@
               ? String(el.value || "").slice(0, 50)
               : "";
             if (!isSom && !label && !placeholder && !val && tag !== "input" && tag !== "textarea") continue;
-            if (q && !(label + " " + placeholder + " " + tag + " " + val).toLowerCase().includes(q)) continue;
+            const near = getRowContext(el, label);
+            if (q && !(label + " " + near + " " + placeholder + " " + tag + " " + val).toLowerCase().includes(q)) continue;
 
             const r = el.getBoundingClientRect();
             const cx = Math.round(r.left + r.width / 2);
             const cy = Math.round(r.top + r.height / 2);
+            // Deduplicate nested interactive wrappers occupying the exact same button box with same label
+            const dKey = (label || placeholder).toLowerCase() + "@" + Math.round(cx / 10) + "," + Math.round(cy / 10);
+            if ((label || placeholder) && dedupKeys.has(dKey)) continue;
+            if (label || placeholder) dedupKeys.add(dKey);
+
             const ref = "e" + idx++;
             const role = el.getAttribute("role") || "";
-            const fp = makeFingerprint(el, tag, role, label || placeholder, cx, cy);
+            const fp = makeFingerprint(el, tag, role, (label || placeholder) + (near ? "|" + near : ""), cx, cy);
             el.setAttribute("data-zac-ref", ref);
+            if (doc.activeElement === el) focusedRef = ref;
             fpMap[ref] = fp;
             const item = {
               ref,
@@ -432,6 +506,7 @@
               type: type || undefined,
               role: role || undefined,
               label,
+              near: near || undefined,
               placeholder: placeholder || undefined,
               value: val || undefined,
               checked: el.checked === true || el.getAttribute("aria-checked") === "true" ? true : undefined,
@@ -476,6 +551,7 @@
             title: (doc.title || "").trim(),
             url: String(win.location && win.location.href || ""),
             hasDialog: dialogs.length > 0,
+            focusedRef: focusedRef || undefined,
             scroll: scrollInfo,
             viewportText: vpChunks.join(" | ").slice(0, 1400),
             count: items.length,

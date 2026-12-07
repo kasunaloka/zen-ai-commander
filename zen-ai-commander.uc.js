@@ -170,7 +170,7 @@
     "8. A [Note] at the start of a user message describes actions the user undid manually; trust the fresh browser context over earlier tool results.",
     "9. For Website Control tasks (clicking buttons, filling forms, dropdowns, hovering menus, creating YouTube playlists, searching inside a site), ALWAYS call inspect_page first to get [eN] element refs, then use page_action or batch_page_actions (preferred for multi-step sequences like type -> press_key -> wait_for to save turns). Supported actions: click, click_at(x,y), hover, type(clear/append), select_option, check, press_key, scroll, wait, wait_for, navigate, back, forward, reload. Use extract_page_data for tables, links, headings, images, or highlighted selection text, or find_in_page to locate exact text inside a tab. Never invent eN refs.",
     "10. If capture_tab is available (vision-capable model), use it when DOM labels are unclear, icon-only, or canvas-based. By default capture_tab overlays numbered e1, e2... Set-of-Mark badges on visible elements so you can read the badge and click its ref directly.",
-    "11. For long multi-step tasks (3+ actions, e.g. creating playlists, filling multi-page forms, researching multiple sites), call update_plan first with your step checklist and update step statuses as you finish them. After page_action, inspect the returned verified.changed flag: if changed is false, retry with an alternative ref, click_at(x,y), or capture_tab.",
+    "11. For long multi-step tasks (3+ actions, e.g. creating playlists, filling multi-page forms, researching multiple sites), call update_plan first with your step checklist and update step statuses as you finish them. After page_action, inspect the returned snapshot and verified.changed flag: (a) if === OPEN DIALOG / MENU === is shown, interact with elements inside the dialog first before touching background controls; (b) use the [in: \"Row Title\"] context to distinguish repeated buttons like multiple 'Action menu' buttons in a song/search list; (c) NEVER repeat the exact same failing or no-op click — try a different ref, scroll, click_at(x,y), or capture_tab instead.",
     "12. Use manage_workspaces to list/switch Zen workspaces or move tabs between workspaces. Use web_search for live online searches (engine: 'web' or 'wikipedia') and set openTop: true or call open_tabs + read_tab_content when asked to open a topic website and summarize it. Use search_history, search_bookmarks, and list_downloads for browser memory tasks. Use export_or_copy when the user asks to copy results to the clipboard or save as a Markdown/CSV/JSON file."
   ].join("\n");
 
@@ -1585,17 +1585,81 @@
           "button", "a[href]", "input:not([type='hidden'])", "textarea", "select",
           "[role='button']", "[role='menuitem']", "[role='option']", "[role='checkbox']",
           "[role='tab']", "[role='link']", "[role='textbox']", "[contenteditable='true']",
-          "ytd-menu-service-item-renderer", "tp-yt-paper-item", "yt-button-shape button"
+          "ytd-menu-service-item-renderer", "tp-yt-paper-item", "yt-button-shape button",
+          "ytmusic-menu-service-item-renderer", "ytmusic-menu-navigation-item-renderer",
+          "ytmusic-toggle-menu-service-item-renderer", "ytmusic-playlist-add-to-option-renderer"
         ].join(",");
 
-        const DIALOG_SEL = "[role='dialog'], [aria-modal='true'], dialog[open], tp-yt-paper-dialog, ytd-popup-container tp-yt-iron-dropdown, ytd-add-to-playlist-renderer";
+        const DIALOG_SEL = [
+          "[role='dialog']", "[role='menu']", "[role='listbox']", "[aria-modal='true']", "dialog[open]",
+          "tp-yt-paper-dialog", "tp-yt-iron-dropdown:not([aria-hidden='true'])",
+          "ytd-popup-container tp-yt-iron-dropdown", "ytd-add-to-playlist-renderer",
+          "ytmusic-popup-container tp-yt-iron-dropdown", "ytmusic-menu-popup-renderer",
+          "ytmusic-add-to-playlist-renderer", "ytmusic-playlist-form"
+        ].join(", ");
+
+        const ROW_CTX_SEL = [
+          "ytmusic-responsive-list-item-renderer",
+          "ytmusic-two-row-item-renderer",
+          "ytmusic-playlist-add-to-option-renderer",
+          "ytd-video-renderer",
+          "ytd-compact-video-renderer",
+          "ytd-playlist-panel-video-renderer",
+          "[role='listitem']",
+          "[role='row']",
+          "tr",
+          "li",
+          "article"
+        ].join(",");
 
         const isVisible = (el) => {
           if (!el || !el.getBoundingClientRect) return false;
+          if (el.closest) {
+            try {
+              const hiddenAnc = el.closest("[hidden], [inert], [aria-hidden='true']");
+              if (hiddenAnc) return false;
+            } catch {}
+          }
           const style = win.getComputedStyle(el);
           if (!style || style.display === "none" || style.visibility === "hidden" || parseFloat(style.opacity) === 0) return false;
           const r = el.getBoundingClientRect();
           return r.width > 2 && r.height > 2;
+        };
+
+        const clearAllRefs = (root) => {
+          if (!root) return;
+          try {
+            const old = root.querySelectorAll("[data-zac-ref]");
+            for (const el of old) el.removeAttribute("data-zac-ref");
+          } catch {}
+          try {
+            const all = root.querySelectorAll("*");
+            for (const el of all) {
+              if (el.shadowRoot) clearAllRefs(el.shadowRoot);
+            }
+          } catch {}
+        };
+
+        const getRowContext = (el, ownLabel) => {
+          if (!el || !el.closest) return "";
+          try {
+            const row = el.closest(ROW_CTX_SEL);
+            if (!row || row === el) return "";
+            const titleNode = row.querySelector && (
+              row.querySelector(".title, .title-column, yt-formatted-string.title, h1, h2, h3, h4, a[title], a[href]") ||
+              row.querySelector("yt-formatted-string")
+            );
+            const raw = (titleNode && (titleNode.innerText || titleNode.textContent || titleNode.getAttribute?.("title")))
+              || row.innerText
+              || row.textContent
+              || "";
+            const clean = String(raw).replace(/\\s+/g, " ").trim().slice(0, 52);
+            if (!clean) return "";
+            if (ownLabel && clean.toLowerCase() === ownLabel.toLowerCase()) return "";
+            return clean;
+          } catch {
+            return "";
+          }
         };
 
         const collectElements = (root, out, seen) => {
@@ -1892,6 +1956,7 @@
         }
 
         if (req.mode === "inspect" || req.mode === "som_show") {
+          clearAllRefs(doc);
           const isSom = req.mode === "som_show";
           const maxEl = Math.max(10, Math.min(120, Number(req.maxElements) || (isSom ? 55 : 80)));
           const q = String(req.query || "").trim().toLowerCase();
@@ -1978,6 +2043,8 @@
 
           const items = [];
           const fpMap = {};
+          const dedupKeys = new Set();
+          let focusedRef = null;
           let idx = 1;
           for (const entry of ordered) {
             const el = entry.el;
@@ -1990,15 +2057,22 @@
               ? String(el.value || "").slice(0, 50)
               : "";
             if (!isSom && !label && !placeholder && !val && tag !== "input" && tag !== "textarea") continue;
-            if (q && !(label + " " + placeholder + " " + tag + " " + val).toLowerCase().includes(q)) continue;
+            const near = getRowContext(el, label);
+            if (q && !(label + " " + near + " " + placeholder + " " + tag + " " + val).toLowerCase().includes(q)) continue;
 
             const r = el.getBoundingClientRect();
             const cx = Math.round(r.left + r.width / 2);
             const cy = Math.round(r.top + r.height / 2);
+            // Deduplicate nested interactive wrappers occupying the exact same button box with same label
+            const dKey = (label || placeholder).toLowerCase() + "@" + Math.round(cx / 10) + "," + Math.round(cy / 10);
+            if ((label || placeholder) && dedupKeys.has(dKey)) continue;
+            if (label || placeholder) dedupKeys.add(dKey);
+
             const ref = "e" + idx++;
             const role = el.getAttribute("role") || "";
-            const fp = makeFingerprint(el, tag, role, label || placeholder, cx, cy);
+            const fp = makeFingerprint(el, tag, role, (label || placeholder) + (near ? "|" + near : ""), cx, cy);
             el.setAttribute("data-zac-ref", ref);
+            if (doc.activeElement === el) focusedRef = ref;
             fpMap[ref] = fp;
             const item = {
               ref,
@@ -2007,6 +2081,7 @@
               type: type || undefined,
               role: role || undefined,
               label,
+              near: near || undefined,
               placeholder: placeholder || undefined,
               value: val || undefined,
               checked: el.checked === true || el.getAttribute("aria-checked") === "true" ? true : undefined,
@@ -2051,6 +2126,7 @@
             title: (doc.title || "").trim(),
             url: String(win.location && win.location.href || ""),
             hasDialog: dialogs.length > 0,
+            focusedRef: focusedRef || undefined,
             scroll: scrollInfo,
             viewportText: vpChunks.join(" | ").slice(0, 1400),
             count: items.length,
@@ -2741,20 +2817,36 @@
 
   function formatCompactDom(elements) {
     if (!Array.isArray(elements) || !elements.length) return "(no visible interactive elements)";
-    return elements.map((el) => {
+    const fmt = (el) => {
       const kind = el.role || (el.type ? `${el.tag}[${el.type}]` : el.tag) || "el";
-      const lbl = (el.label || el.placeholder || "").replace(/"/g, "'").slice(0, 60);
+      const lbl = (el.label || el.placeholder || "").replace(/"/g, "'").slice(0, 56);
       const parts = [`[${el.ref}]`, kind];
       if (lbl) parts.push(`"${lbl}"`);
+      if (el.near) parts.push(`[in: "${String(el.near).replace(/"/g, "'").slice(0, 44)}"]`);
       if (el.value) parts.push(`val="${String(el.value).replace(/"/g, "'").slice(0, 32)}"`);
       if (el.checked) parts.push("[checked]");
-      if (el.inDialog) parts.push("[dialog]");
       if (Array.isArray(el.options) && el.options.length) {
         parts.push(`opts=[${el.options.slice(0, 8).map((o) => o.label || o.value).join("|")}]`);
       }
       if (Number.isFinite(el.x) && Number.isFinite(el.y)) parts.push(`(${el.x},${el.y})`);
       return parts.join(" ");
-    }).join("\n");
+    };
+
+    const dialogItems = elements.filter((e) => e.inDialog);
+    const vpItems = elements.filter((e) => !e.inDialog && e.inViewport !== false);
+    const offItems = elements.filter((e) => !e.inDialog && e.inViewport === false).slice(0, 15);
+
+    const sections = [];
+    if (dialogItems.length) {
+      sections.push("=== OPEN DIALOG / MENU (focus here first) ===\n" + dialogItems.map(fmt).join("\n"));
+    }
+    if (vpItems.length) {
+      sections.push("=== VISIBLE ON SCREEN ===\n" + vpItems.map(fmt).join("\n"));
+    }
+    if (offItems.length) {
+      sections.push("=== OFF-SCREEN (scroll to see more) ===\n" + offItems.map(fmt).join("\n"));
+    }
+    return sections.join("\n\n") || "(no visible interactive elements)";
   }
 
   let activeAgentPlan = null;
@@ -3166,6 +3258,7 @@
         title: res.title,
         url: res.url,
         hasDialog: res.hasDialog,
+        focusedRef: res.focusedRef,
         scroll: res.scroll,
         count: res.count,
         viewportText: res.viewportText,
@@ -5791,6 +5884,8 @@
 
       let finalText = "";
       let activeConfig = config;
+      let lastActionSig = "";
+      let repeatNoOpCount = 0;
       const maxRounds = config.webControl ? MAX_WEB_TOOL_ROUNDS : MAX_TOOL_ROUNDS;
 
       for (let round = 0; round < maxRounds; round++) {
@@ -5882,6 +5977,23 @@
             });
           }
           applyThemeAccent();
+
+          // Detect stuck loops (repeating the exact same failing or no-op page action)
+          const actionSig = `${fnName}:${parsedArgs.action || ""}:${parsedArgs.ref || ""}:${parsedArgs.text || ""}:${parsedArgs.query || ""}`;
+          const wasNoOp = result.payload && (
+            result.payload.ok === false ||
+            (result.payload.verified && result.payload.verified.changed === false)
+          );
+          if (fnName === "page_action" && actionSig === lastActionSig && wasNoOp) {
+            repeatNoOpCount++;
+            result.payload = {
+              ...result.payload,
+              stuckWarning: `You already tried this exact action (${repeatNoOpCount + 1}x) with no change. Do NOT repeat it — pick a different element (check [in: "..."] row context or === OPEN DIALOG / MENU ===), scroll, or call capture_tab.`
+            };
+          } else {
+            lastActionSig = actionSig;
+            repeatNoOpCount = 0;
+          }
 
           workingMessages.push({
             role: "tool",
