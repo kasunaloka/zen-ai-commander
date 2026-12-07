@@ -41,12 +41,19 @@
   background: transparent !important;
   background-color: transparent !important;
   border: 0 none transparent !important;
-  border-radius: 22px !important;
+  border-radius: 0 !important;
   box-shadow: none !important;
   outline: none !important;
-  padding: 0 !important;
   margin: 0 !important;
-  overflow: hidden !important;
+  overflow: visible !important;
+}
+
+#zac-panel {
+  padding: 0 !important;
+}
+
+#zac-panel::part(content) {
+  padding: 18px !important;
 }
 
 /* Strip Firefox/Zen Chrome native OS button, input, select & textarea styling */
@@ -110,6 +117,25 @@
   }
 }
 
+@keyframes zac-neon-pulse {
+  0%, 100% {
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--zac-accent, #8b7cff) 32%, transparent),
+      0 0 16px color-mix(in srgb, var(--zac-accent, #8b7cff) 42%, transparent),
+      0 0 32px color-mix(in srgb, var(--zac-accent, #8b7cff) 20%, transparent),
+      0 14px 36px rgba(0, 0, 0, 0.56),
+      inset 0 1px 0 var(--zac-rim);
+  }
+  50% {
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--zac-accent, #8b7cff) 55%, transparent),
+      0 0 22px color-mix(in srgb, var(--zac-accent, #8b7cff) 60%, transparent),
+      0 0 42px color-mix(in srgb, var(--zac-accent, #8b7cff) 30%, transparent),
+      0 14px 36px rgba(0, 0, 0, 0.56),
+      inset 0 1px 0 var(--zac-rim);
+  }
+}
+
 .zac-shell {
   position: relative;
   width: var(--zac-panel-w, 600px);
@@ -119,8 +145,13 @@
   flex-direction: column;
   border-radius: 22px;
   background: var(--zac-card);
-  border: 1px solid var(--zac-border-strong);
-  box-shadow: inset 0 1px 0 var(--zac-rim);
+  border: 1.5px solid color-mix(in srgb, var(--zac-accent, #8b7cff) 66%, var(--zac-border-strong));
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--zac-accent, #8b7cff) 26%, transparent),
+    0 0 16px color-mix(in srgb, var(--zac-accent, #8b7cff) 36%, transparent),
+    0 0 32px color-mix(in srgb, var(--zac-accent, #8b7cff) 18%, transparent),
+    0 14px 36px rgba(0, 0, 0, 0.54),
+    inset 0 1px 0 var(--zac-rim);
   color: var(--zac-text);
   color-scheme: dark;
   font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
@@ -128,12 +159,21 @@
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
   animation: zac-pop-in 0.14s cubic-bezier(0.2, 0.8, 0.2, 1);
-  transition: width 0.2s cubic-bezier(0.2, 0.8, 0.2, 1), background-color 0.18s ease, color 0.18s ease;
+  transition: width 0.2s cubic-bezier(0.2, 0.8, 0.2, 1), background-color 0.18s ease, color 0.18s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.zac-shell.zac-busy {
+  animation: zac-neon-pulse 2.2s ease-in-out infinite;
 }
 
 .zac-shell.zac-theme-light {
   color-scheme: light;
-  box-shadow: inset 0 1px 0 var(--zac-rim);
+  border-color: color-mix(in srgb, var(--zac-accent, #8b7cff) 58%, rgba(0, 0, 0, 0.16));
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--zac-accent, #8b7cff) 22%, transparent),
+    0 0 16px color-mix(in srgb, var(--zac-accent, #8b7cff) 26%, transparent),
+    0 12px 32px rgba(0, 0, 0, 0.18),
+    inset 0 1px 0 var(--zac-rim);
 }
 
 .zac-shell.zac-dragging {
@@ -2779,9 +2819,10 @@
   min-width: 4px;
   background: transparent;
   border: none;
-  border-left: 1px solid rgba(255, 255, 255, 0.08);
+  border-left: 1.5px solid color-mix(in srgb, var(--zac-accent, #8b7cff) 62%, rgba(255, 255, 255, 0.12));
+  box-shadow: -2px 0 14px color-mix(in srgb, var(--zac-accent, #8b7cff) 36%, transparent);
   cursor: ew-resize;
-  transition: background 0.15s ease;
+  transition: background 0.15s ease, box-shadow 0.15s ease;
 }
 
 #zac-sidebar-splitter.zac-sidebar-splitter:hover {
