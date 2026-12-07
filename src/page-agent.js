@@ -324,21 +324,68 @@
         if (req.mode === "agent_hud") {
           const oldBorder = doc.getElementById("zac-agent-border");
           const oldHud = doc.getElementById("zac-agent-hud");
+          const oldStyle = doc.getElementById("zac-agent-hud-style");
           if (!req.active) {
             if (oldBorder) oldBorder.remove();
             if (oldHud) oldHud.remove();
+            if (oldStyle) oldStyle.remove();
             send({ ok: true, cleared: true });
             return;
           }
-          const accent = req.accent || "#8B7CFF";
+          const accent = req.accent || "#38BDF8";
           const root = doc.body || doc.documentElement;
           if (!root) { send({ ok: false }); return; }
+
+          if (!oldStyle) {
+            const st = doc.createElement("style");
+            st.id = "zac-agent-hud-style";
+            st.textContent = [
+              "@keyframes zacCometShift {",
+              "  0% { background-position: 0% 50%; filter: hue-rotate(0deg); }",
+              "  50% { background-position: 100% 50%; filter: hue-rotate(28deg); }",
+              "  100% { background-position: 0% 50%; filter: hue-rotate(0deg); }",
+              "}",
+              "@keyframes zacCometBreathe {",
+              "  0%, 100% { box-shadow: inset 0 0 18px 2px rgba(56,189,248,0.42), inset 0 0 32px 0px rgba(139,92,246,0.22); }",
+              "  33% { box-shadow: inset 0 0 22px 3px rgba(139,92,246,0.46), inset 0 0 34px 0px rgba(244,114,182,0.24); }",
+              "  66% { box-shadow: inset 0 0 20px 2px rgba(45,212,191,0.44), inset 0 0 32px 0px rgba(56,189,248,0.24); }",
+              "}",
+              "@keyframes zacDotPulse {",
+              "  0%, 100% { transform: scale(0.9); opacity: 0.78; }",
+              "  50% { transform: scale(1.22); opacity: 1; }",
+              "}",
+              "#zac-agent-border {",
+              "  position: fixed; inset: 0; z-index: 2147483644; pointer-events: none;",
+              "  border-radius: 6px; animation: zacCometBreathe 3.8s ease-in-out infinite;",
+              "}",
+              "#zac-agent-border::before {",
+              "  content: ''; position: absolute; inset: 0; padding: 2.5px; border-radius: inherit;",
+              "  background: linear-gradient(120deg, #38bdf8, #818cf8, #c084fc, #f472b6, #2dd4bf, #38bdf8);",
+              "  background-size: 300% 300%;",
+              "  animation: zacCometShift 4.5s ease infinite;",
+              "  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);",
+              "  -webkit-mask-composite: xor;",
+              "  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);",
+              "  mask-composite: exclude;",
+              "}",
+              "#zac-agent-hud {",
+              "  position: fixed; top: 12px; left: 50%; transform: translateX(-50%);",
+              "  z-index: 2147483647; pointer-events: none; display: flex; align-items: center; gap: 8px;",
+              "  padding: 6px 14px; border-radius: 999px;",
+              "  background: rgba(14,14,18,0.84); color: #F5F5F7;",
+              "  font: 600 12px/1.2 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;",
+              "  border: 1px solid rgba(165,180,252,0.34);",
+              "  box-shadow: 0 8px 28px rgba(0,0,0,0.45), 0 0 16px rgba(129,140,248,0.22);",
+              "  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);",
+              "}"
+            ].join("\n");
+            (doc.head || root).appendChild(st);
+          }
 
           let border = oldBorder;
           if (!border) {
             border = doc.createElement("div");
             border.id = "zac-agent-border";
-            border.style.cssText = "position:fixed;inset:0;z-index:2147483644;pointer-events:none;box-shadow:inset 0 0 0 2px " + accent + ", inset 0 0 26px rgba(139,124,255,0.26);transition:opacity 0.2s ease;";
             root.appendChild(border);
           }
 
@@ -346,9 +393,8 @@
           if (!hud) {
             hud = doc.createElement("div");
             hud.id = "zac-agent-hud";
-            hud.style.cssText = "position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:2147483647;pointer-events:none;display:flex;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;background:rgba(15,15,18,0.92);color:#F5F5F7;font:600 12px/1.2 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;border:1px solid " + accent + ";box-shadow:0 6px 20px rgba(0,0,0,0.45);backdrop-filter:blur(8px);";
             const dot = doc.createElement("span");
-            dot.style.cssText = "width:7px;height:7px;border-radius:999px;background:" + accent + ";display:inline-block;";
+            dot.style.cssText = "width:7px;height:7px;border-radius:999px;background:linear-gradient(135deg,#38bdf8,#c084fc,#f472b6);box-shadow:0 0 8px rgba(129,140,248,0.85);display:inline-block;animation:zacDotPulse 1.6s ease-in-out infinite;";
             const lbl = doc.createElement("span");
             lbl.className = "zac-hud-text";
             hud.appendChild(dot);

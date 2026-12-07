@@ -63,7 +63,7 @@
     gemini: {
       defaultChat: "gemini-3.5-flash-lite",
       chatModels: ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.5-pro"],
-      ttsModels: ["gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts"],
+      ttsModels: ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"],
       sttModels: ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite"]
     },
     openai: {
@@ -141,11 +141,11 @@
     { id: "compare", icon: "columns", label: "Compare open tabs", sub: "Synthesize & compare open tabs in a table", prompt: "List my open tabs, read the relevant comparison pages using read_tab_content, and present a clear side-by-side comparison table." },
     { id: "fill", icon: "terminal", label: "Fill form from tabs", sub: "Fill active page inputs using open tab context", prompt: "Inspect the form fields on the active tab using inspect_page, gather any relevant user/source details from my open tabs if needed, and fill out the form carefully (confirming before submitting)." },
     { id: "group", icon: "layers", label: "Auto-group tabs", sub: "Sort loose tabs into existing or new folders", prompt: "Organize my ungrouped open tabs: FIRST add any loose tab that matches an existing Zen folder's topic into that exact existing folder using group_tabs, and only create new colored folders with icons for topics that don't fit any existing folder." },
-    { id: "dupes", icon: "trash", label: "Close duplicates", sub: "Find and close repeated tabs", prompt: "Find and close duplicate open tabs." },
+    { id: "dupes", icon: "trash", label: "Close duplicates", sub: "Instantly find & close repeated tabs (0ms)", action: "dupes" },
     { id: "sleep", icon: "moon", label: "Sleep all tabs", sub: "Unload inactive tabs to free RAM", action: "sleep" },
     { id: "split", icon: "columns", label: "Split View", sub: "Tile tabs side-by-side (or unsplit)", action: "split" },
     { id: "sinhala", icon: "languages", label: "Sinhala summary", sub: "Summarize the active page in Sinhala", prompt: "Read the active tab and write a clear summary of it in Sinhala." },
-    { id: "tabs", icon: "list", label: "Tab overview", sub: "What's open, grouped by topic", prompt: "Give me a short overview of my open tabs grouped by topic, and point out any I could probably close." },
+    { id: "tabs", icon: "list", label: "Tab overview", sub: "Instant grouped list of open tabs (0ms)", action: "tabs" },
     { id: "model", icon: "cpu", label: "Switch model", sub: "Pick a provider and model", action: "model" },
     { id: "new", icon: "plus", label: "New chat", sub: "Clear the conversation", action: "new" },
     { id: "settings", icon: "gear", label: "Settings", sub: "API keys, shortcut, appearance", action: "settings" }
@@ -941,8 +941,8 @@
   };
 
   function getConfig() {
-    const providerKey = getStrPref("provider", "deepseek");
-    const preset = PROVIDERS[providerKey] || PROVIDERS.deepseek;
+    const providerKey = getStrPref("provider", "local");
+    const preset = PROVIDERS[providerKey] || PROVIDERS.local;
     const baseUrl = (getStrPref("baseUrl", preset.baseUrl) || preset.baseUrl).replace(/\/+$/, "");
     const model = getStrPref("model", preset.model) || preset.model;
     // Keys are stored per provider so switching models never sends one provider's key to another.
@@ -2606,21 +2606,68 @@
         if (req.mode === "agent_hud") {
           const oldBorder = doc.getElementById("zac-agent-border");
           const oldHud = doc.getElementById("zac-agent-hud");
+          const oldStyle = doc.getElementById("zac-agent-hud-style");
           if (!req.active) {
             if (oldBorder) oldBorder.remove();
             if (oldHud) oldHud.remove();
+            if (oldStyle) oldStyle.remove();
             send({ ok: true, cleared: true });
             return;
           }
-          const accent = req.accent || "#8B7CFF";
+          const accent = req.accent || "#38BDF8";
           const root = doc.body || doc.documentElement;
           if (!root) { send({ ok: false }); return; }
+
+          if (!oldStyle) {
+            const st = doc.createElement("style");
+            st.id = "zac-agent-hud-style";
+            st.textContent = [
+              "@keyframes zacCometShift {",
+              "  0% { background-position: 0% 50%; filter: hue-rotate(0deg); }",
+              "  50% { background-position: 100% 50%; filter: hue-rotate(28deg); }",
+              "  100% { background-position: 0% 50%; filter: hue-rotate(0deg); }",
+              "}",
+              "@keyframes zacCometBreathe {",
+              "  0%, 100% { box-shadow: inset 0 0 18px 2px rgba(56,189,248,0.42), inset 0 0 32px 0px rgba(139,92,246,0.22); }",
+              "  33% { box-shadow: inset 0 0 22px 3px rgba(139,92,246,0.46), inset 0 0 34px 0px rgba(244,114,182,0.24); }",
+              "  66% { box-shadow: inset 0 0 20px 2px rgba(45,212,191,0.44), inset 0 0 32px 0px rgba(56,189,248,0.24); }",
+              "}",
+              "@keyframes zacDotPulse {",
+              "  0%, 100% { transform: scale(0.9); opacity: 0.78; }",
+              "  50% { transform: scale(1.22); opacity: 1; }",
+              "}",
+              "#zac-agent-border {",
+              "  position: fixed; inset: 0; z-index: 2147483644; pointer-events: none;",
+              "  border-radius: 6px; animation: zacCometBreathe 3.8s ease-in-out infinite;",
+              "}",
+              "#zac-agent-border::before {",
+              "  content: ''; position: absolute; inset: 0; padding: 2.5px; border-radius: inherit;",
+              "  background: linear-gradient(120deg, #38bdf8, #818cf8, #c084fc, #f472b6, #2dd4bf, #38bdf8);",
+              "  background-size: 300% 300%;",
+              "  animation: zacCometShift 4.5s ease infinite;",
+              "  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);",
+              "  -webkit-mask-composite: xor;",
+              "  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);",
+              "  mask-composite: exclude;",
+              "}",
+              "#zac-agent-hud {",
+              "  position: fixed; top: 12px; left: 50%; transform: translateX(-50%);",
+              "  z-index: 2147483647; pointer-events: none; display: flex; align-items: center; gap: 8px;",
+              "  padding: 6px 14px; border-radius: 999px;",
+              "  background: rgba(14,14,18,0.84); color: #F5F5F7;",
+              "  font: 600 12px/1.2 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;",
+              "  border: 1px solid rgba(165,180,252,0.34);",
+              "  box-shadow: 0 8px 28px rgba(0,0,0,0.45), 0 0 16px rgba(129,140,248,0.22);",
+              "  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);",
+              "}"
+            ].join("\\n");
+            (doc.head || root).appendChild(st);
+          }
 
           let border = oldBorder;
           if (!border) {
             border = doc.createElement("div");
             border.id = "zac-agent-border";
-            border.style.cssText = "position:fixed;inset:0;z-index:2147483644;pointer-events:none;box-shadow:inset 0 0 0 2px " + accent + ", inset 0 0 26px rgba(139,124,255,0.26);transition:opacity 0.2s ease;";
             root.appendChild(border);
           }
 
@@ -2628,9 +2675,8 @@
           if (!hud) {
             hud = doc.createElement("div");
             hud.id = "zac-agent-hud";
-            hud.style.cssText = "position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:2147483647;pointer-events:none;display:flex;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;background:rgba(15,15,18,0.92);color:#F5F5F7;font:600 12px/1.2 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;border:1px solid " + accent + ";box-shadow:0 6px 20px rgba(0,0,0,0.45);backdrop-filter:blur(8px);";
             const dot = doc.createElement("span");
-            dot.style.cssText = "width:7px;height:7px;border-radius:999px;background:" + accent + ";display:inline-block;";
+            dot.style.cssText = "width:7px;height:7px;border-radius:999px;background:linear-gradient(135deg,#38bdf8,#c084fc,#f472b6);box-shadow:0 0 8px rgba(129,140,248,0.85);display:inline-block;animation:zacDotPulse 1.6s ease-in-out infinite;";
             const lbl = doc.createElement("span");
             lbl.className = "zac-hud-text";
             hud.appendChild(dot);
@@ -4950,6 +4996,11 @@
             payload
           };
         }
+        return {
+          summary: "Local Sidecar offline",
+          status: "error",
+          payload: { ok: false, error: "Zen Local Sidecar (127.0.0.1:4821) is offline. Start it with: node --env-file=server/.env server/index.js" }
+        };
       }
 
       const q = siteFilter && !/\bsite:/i.test(rawQ) ? `site:${siteFilter} ${rawQ}` : rawQ;
@@ -5419,20 +5470,29 @@
 
   // ---------------- Streaming OpenAI-Compatible API Client ----------------
 
+  const CHAT_PROFILE_TOOLS = new Set(["web_search", "read_tab_content", "read_folder_content", "get_youtube_transcript", "save_memory", "export_or_copy"]);
+  const TABS_PROFILE_TOOLS = new Set(["list_tabs", "open_tabs", "close_tabs", "manage_tabs", "group_tabs", "split_tabs", "manage_workspaces", "search_history", "search_bookmarks", "manage_bookmarks", "list_downloads", "save_memory"]);
+
   function selectActiveTools(config, messages = []) {
-    if (!config.webControl) return TOOLS_SCHEMA;
-    // If a web tool was already used in this turn, keep full web toolset
     const usedWeb = messages.some((m) =>
       m.role === "assistant" && Array.isArray(m.tool_calls) &&
       m.tool_calls.some((tc) => WEB_TOOLS_SCHEMA.some((w) => w.function.name === tc.function?.name))
     );
+    const firstUser = messages.find((m) => m.role === "user" && typeof m.content === "string")?.content || "";
     const lastUser = [...messages].reverse().find((m) => m.role === "user" && typeof m.content === "string")?.content || "";
-    const tabOnlyPrompt = /^\s*(summarize|group my ungrouped|find and close duplicate|give me a short overview|list my open tabs)/i.test(lastUser)
-      && !/(click|type|fill|scroll|playlist|button|form|agent|website|youtube|music|select|hover|screenshot)/i.test(lastUser);
-    if (!usedWeb && tabOnlyPrompt) {
-      return TOOLS_SCHEMA;
+    const combined = `${firstUser}\n${lastUser}`;
+
+    const needsAgent = usedWeb || (config.webControl && /(\[Autonomous Browser Agent|\/agent|click|type|fill|scroll|playlist|button|form|website|select|hover|screenshot|navigate|login|checkout|play\b|pause\b|subscribe|comment)/i.test(combined));
+    if (needsAgent && config.webControl) {
+      return [...TOOLS_SCHEMA, ...WEB_TOOLS_SCHEMA, ...(supportsVision(config) ? VISION_TOOLS_SCHEMA : [])];
     }
-    return [...TOOLS_SCHEMA, ...WEB_TOOLS_SCHEMA, ...(supportsVision(config) ? VISION_TOOLS_SCHEMA : [])];
+
+    const needsTabs = /(tab|tabs|folder|group|workspace|bookmark|history|download|close|open|split|pin|mute|sleep|duplicate|window)/i.test(combined);
+    if (needsTabs) {
+      return TOOLS_SCHEMA.filter((t) => TABS_PROFILE_TOOLS.has(t.function?.name));
+    }
+
+    return TOOLS_SCHEMA.filter((t) => CHAT_PROFILE_TOOLS.has(t.function?.name));
   }
 
   async function streamChatCompletion(messages, config, signal, callbacks = {}) {
@@ -6314,6 +6374,48 @@
       }
       return;
     }
+    if (cmd.action === "dupes") {
+      const allTabs = Array.from(gBrowser.tabs || []);
+      const seen = new Set();
+      const dupes = [];
+      for (const t of allTabs) {
+        if (t.pinned) continue;
+        const spec = t.linkedBrowser?.currentURI?.spec || "";
+        if (!spec || spec.startsWith("about:")) continue;
+        const key = canonicalizeSearchUrl(spec);
+        if (seen.has(key)) dupes.push(t);
+        else seen.add(key);
+      }
+      if (!dupes.length) {
+        showToast("No duplicate tabs found");
+        return;
+      }
+      for (const t of dupes) {
+        try { gBrowser.removeTab(t); } catch {}
+      }
+      showToast(`Closed ${dupes.length} duplicate tab${dupes.length === 1 ? "" : "s"}`);
+      return;
+    }
+    if (cmd.action === "tabs") {
+      const allTabs = Array.from(gBrowser.tabs || []);
+      const byHost = new Map();
+      for (let i = 0; i < allTabs.length; i++) {
+        const t = allTabs[i];
+        const spec = t.linkedBrowser?.currentURI?.spec || "";
+        const host = safeHostname(spec) || "browser";
+        if (!byHost.has(host)) byHost.set(host, []);
+        byHost.get(host).push(`- [${i}] ${t.label || spec}${t === gBrowser.selectedTab ? " *(active)*" : ""}`);
+      }
+      const md = [`**Open Tabs (${allTabs.length})**`];
+      for (const [host, items] of byHost.entries()) {
+        md.push(`\n**${host}** (${items.length})\n${items.join("\n")}`);
+      }
+      setViewMode("chat");
+      appendUserMessage("/tabs", [], conversation.length);
+      const uiTurn = createAssistantMessage();
+      uiTurn.setContent(md.join("\n"), false);
+      return;
+    }
     if (cmd.action === "split") {
       if (extraText) {
         runUserPrompt(`Use Zen Split View: ${extraText}`);
@@ -6854,15 +6956,21 @@
     let pumpRunning = false;
     let flushed = false;
 
+    const isStudio = cfg.voiceEngine === "studio";
     const fetchSentenceBlob = (sentence) => {
-      if (cfg.voiceEngine === "studio") {
+      if (cfg.providerKey === "local" && cfg.apiKey) {
+        return synthesizeSidecarTtsBlob(sentence, cfg.voiceName, cfg.voiceEngine, abort.signal)
+          .then((b) => b || (isStudio
+            ? synthesizeGeminiTtsBlob(sentence, cfg.voiceName, abort.signal)
+            : synthesizeFreeGoogleTtsChunk(sentence, abort.signal)))
+          .catch(() => null);
+      }
+      if (isStudio) {
         return synthesizeGeminiTtsBlob(sentence, cfg.voiceName, abort.signal)
           .then((b) => b || synthesizeFreeGoogleTtsChunk(sentence, abort.signal))
-          .catch(() => synthesizeFreeGoogleTtsChunk(sentence, abort.signal).catch(() => null));
+          .catch(() => null);
       }
-      return synthesizeFreeGoogleTtsChunk(sentence, abort.signal)
-        .then((b) => b || synthesizeGeminiTtsBlob(sentence, cfg.voiceName, abort.signal))
-        .catch(() => null);
+      return synthesizeFreeGoogleTtsChunk(sentence, abort.signal).catch(() => null);
     };
 
     const runPump = async () => {
@@ -6895,7 +7003,8 @@
 
     return {
       pushMarkdown(fullText) {
-        if (abort.signal.aborted || totalQueued >= maxSentences) return;
+        // In Studio mode, avoid splitting into multiple parallel Gemini requests (prevents 429 & mid-reply voice switching)
+        if (isStudio || abort.signal.aborted || totalQueued >= maxSentences) return;
         const { sentences, nextIndex } = extractReadySentences(fullText, consumed);
         if (sentences.length) {
           consumed = nextIndex;
@@ -6906,6 +7015,11 @@
         flushed = true;
         if (abort.signal.aborted) return;
         const clean = stripMarkdownForSpeech(finalText);
+        if (isStudio) {
+          const singleShot = clean.slice(0, 360).trim();
+          if (singleShot) enqueue(singleShot);
+          return;
+        }
         const rem = clean.slice(consumed).trim();
         if (rem && totalQueued < maxSentences) {
           for (const ch of splitSpeechChunks(rem, 155, maxSentences - totalQueued)) {
@@ -7064,6 +7178,40 @@
     return { bytes: pcm16ToWavBytes(rawBytes, sampleRate, 1), type: "audio/wav" };
   }
 
+  async function synthesizeSidecarTtsBlob(text, voiceName, engine, signal) {
+    const cfg = getConfig();
+    const origin = getLocalSidecarOrigin(cfg);
+    if (!origin || !cfg.apiKey) return null;
+    const cleanText = String(text || "").trim();
+    if (!cleanText) return null;
+    const reqCtrl = new AbortController();
+    const onAbort = () => reqCtrl.abort();
+    signal?.addEventListener?.("abort", onAbort, { once: true });
+    const timer = setTimeout(() => reqCtrl.abort(), 5500);
+    try {
+      const res = await fetch(`${origin}/v1/voice/tts`, {
+        method: "POST",
+        signal: reqCtrl.signal,
+        headers: {
+          "Content-Type": "application/json",
+          "X-ZAC-Token": cfg.apiKey
+        },
+        body: JSON.stringify({
+          text: cleanText,
+          voiceName: voiceName || "Zephyr",
+          engine: engine === "studio" ? "studio" : "auto"
+        })
+      });
+      if (!res.ok) return null;
+      return await res.blob();
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener?.("abort", onAbort);
+    }
+  }
+
   async function synthesizeGeminiTtsBlob(text, voiceName, signal) {
     const geminiKey = getStrPref("apiKey.gemini", "").trim();
     const cleanText = String(text || "").trim();
@@ -7180,6 +7328,18 @@
 
     try {
       setVoiceState("speaking", caption);
+      if (cfg.providerKey === "local" && cfg.apiKey) {
+        const okSidecar = await playPipelinedTts(
+          chunks,
+          (part, sig) => synthesizeSidecarTtsBlob(part, cfg.voiceName, cfg.voiceEngine, sig),
+          caption,
+          abort.signal
+        );
+        if (okSidecar || !abort.signal.aborted) {
+          if (!abort.signal.aborted && voiceState === "speaking") setVoiceState("idle");
+          return;
+        }
+      }
       if (cfg.voiceEngine === "studio") {
         // Studio Mode: Pipelined Free Gemini Neural TTS (starts playing Sentence 1 while prefetching Sentence 2)
         const okStudio = await playPipelinedTts(
@@ -7259,6 +7419,20 @@
   async function transcribeAudioBlob(blob) {
     const cfg = getConfig();
     const mimeType = (blob.type || "audio/webm").split(";")[0];
+
+    // Full Local Sidecar STT (Groq Whisper ~0.25s -> Gemini 3.5 Flash-Lite keep-alive)
+    if (cfg.providerKey === "local" && cfg.apiKey) {
+      const b64 = await blobToBase64(blob);
+      const sc = await sidecarRequest(cfg, "/v1/voice/stt", {
+        method: "POST",
+        timeoutMs: 9000,
+        body: { audioBase64: b64, mimeType }
+      });
+      if (sc.ok && sc.data?.ok && sc.data.text) {
+        return String(sc.data.text).trim();
+      }
+      throw new Error(sc.error || "Local Sidecar STT failed — ensure server/index.js is running.");
+    }
 
     // Prefer Gemini free ultra-fast multimodal audio transcription with thinking disabled
     const geminiKey = getStrPref("apiKey.gemini", "").trim();
