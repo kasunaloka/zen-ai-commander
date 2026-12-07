@@ -111,6 +111,9 @@
   const COMMANDS = [
     { id: "summarize", icon: "file", label: "Summarize this tab", sub: "Bullet-point summary of the active page", prompt: "Summarize the currently active tab in clear bullet points." },
     { id: "folder", icon: "folder", label: "Summarize folder", sub: "Read every tab in the current Zen folder", prompt: "Summarize all tabs inside the current folder and highlight key takeaways." },
+    { id: "wiki", icon: "book", label: "Wiki & summarize", sub: "/wiki <topic> — open topic page & summarize", action: "wiki", requiresArg: true },
+    { id: "search", icon: "search", label: "Web search", sub: "/search <query> — search online & answer", action: "search", requiresArg: true },
+    { id: "open", icon: "globe", label: "Find & open site", sub: "/open <topic> — find & open the right website", action: "open_site", requiresArg: true },
     { id: "group", icon: "layers", label: "Auto-group tabs", sub: "Sort loose tabs into colored folders", prompt: "Group my ungrouped open tabs into clean Zen folders by topic with fitting colors and icons." },
     { id: "dupes", icon: "trash", label: "Close duplicates", sub: "Find and close repeated tabs", prompt: "Find and close duplicate open tabs." },
     { id: "sleep", icon: "moon", label: "Sleep all tabs", sub: "Unload inactive tabs to free RAM", action: "sleep" },
@@ -130,6 +133,7 @@
     group_tabs: "layers",
     split_tabs: "columns",
     manage_workspaces: "layers",
+    web_search: "globe",
     search_history: "history",
     search_bookmarks: "bookmark",
     find_in_page: "search",
@@ -159,7 +163,7 @@
     "8. A [Note] at the start of a user message describes actions the user undid manually; trust the fresh browser context over earlier tool results.",
     "9. For Website Control tasks (clicking buttons, filling forms, dropdowns, hovering menus, creating YouTube playlists, searching inside a site), ALWAYS call inspect_page first to get [eN] element refs, then use page_action or batch_page_actions (preferred for multi-step sequences like type -> press_key -> wait_for to save turns). Supported actions: click, click_at(x,y), hover, type(clear/append), select_option, check, press_key, scroll, wait, wait_for, navigate, back, forward, reload. Use extract_page_data for tables, links, headings, images, or highlighted selection text, or find_in_page to locate exact text inside a tab. Never invent eN refs.",
     "10. If capture_tab is available (vision-capable model), use it when DOM labels are unclear, icon-only, or canvas-based. By default capture_tab overlays numbered e1, e2... Set-of-Mark badges on visible elements so you can read the badge and click its ref directly.",
-    "11. Use manage_workspaces to list/switch Zen workspaces or move tabs between workspaces. Use search_history, search_bookmarks, and list_downloads for browser memory tasks. Use export_or_copy when the user asks to copy results to the clipboard or save as a Markdown/CSV/JSON file."
+    "11. Use manage_workspaces to list/switch Zen workspaces or move tabs between workspaces. Use web_search for live online searches (engine: 'web' or 'wikipedia') and set openTop: true or call open_tabs + read_tab_content when asked to open a topic website and summarize it. Use search_history, search_bookmarks, and list_downloads for browser memory tasks. Use export_or_copy when the user asks to copy results to the clipboard or save as a Markdown/CSV/JSON file."
   ].join("\n");
 
   const TOOLS_SCHEMA = [
@@ -386,6 +390,23 @@
           properties: {
             limit: { type: "integer", minimum: 1, maximum: 30 }
           }
+        }
+      }
+    },
+    {
+      type: "function",
+      function: {
+        name: "web_search",
+        description: "Search the live web or Wikipedia for a topic or query, returning top titles, URLs, and snippets. Can optionally open the top result in a new tab.",
+        parameters: {
+          type: "object",
+          properties: {
+            query: { type: "string", description: "Search query or topic." },
+            engine: { type: "string", enum: ["web", "wikipedia"], description: "Search source ('web' default, or 'wikipedia')." },
+            openTop: { type: "boolean", description: "If true, automatically open the #1 result in a tab and focus it." },
+            limit: { type: "integer", minimum: 1, maximum: 10 }
+          },
+          required: ["query"]
         }
       }
     }
@@ -2445,6 +2466,7 @@
       case "find_in_page": return `Finding "${args.query || ""}" in page…`;
       case "export_or_copy": return args.mode === "save" ? `Saving ${args.filename || "file"}…` : "Copying to clipboard…";
       case "list_downloads": return "Checking browser downloads…";
+      case "web_search": return `Searching ${args.engine === "wikipedia" ? "Wikipedia" : "the web"} for "${args.query || ""}"…`;
       case "read_tab_content": return "Reading page content…";
       case "read_folder_content": return `Reading folder "${args.folderName || "active"}"…`;
       case "inspect_page": return "Inspecting webpage elements…";
@@ -3463,6 +3485,99 @@
       }
     }
 
+    if (name === "web_search") {
+      const q = String(args.query || "").trim();
+      if (!q) return { summary: "Query required", status: "error", payload: { ok: false, error: "Provide a search query." } };
+      const engine = args.engine === "wikipedia" ? "wikipedia" : "web";
+      const limit = Math.max(1, Math.min(10, Number(args.limit) || 6));
+      const results = [];
+
+      const searchWiki = async () => {
+        const apiUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&srlimit=${limit}&utf8=1&format=json`;
+        const res = await fetch(apiUrl);
+        if (!res.ok) throw new Error(`Wikipedia HTTP ${res.status}`);
+        const data = await res.json();
+        const items = data?.query?.search || [];
+        for (const it of items) {
+          const title = String(it.title || "").trim();
+          if (!title) continue;
+          const url = `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/\s+/g, "_"))}`;
+          const snippet = String(it.snippet || "").replace(/<[^>]+>/g, "").replace(/&quot;/g, "\"").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+          results.push({ title, url, snippet });
+        }
+      };
+
+      const searchDdg = async () => {
+        const ddgUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`;
+        const res = await fetch(ddgUrl, {
+          headers: { "Accept": "text/html,application/xhtml+xml" }
+        });
+        if (!res.ok) throw new Error(`DuckDuckGo HTTP ${res.status}`);
+        const html = await res.text();
+        const doc = new DOMParser().parseFromString(html, "text/html");
+        const nodes = Array.from(doc.querySelectorAll(".result, .web-result"));
+        for (const node of nodes) {
+          if (results.length >= limit) break;
+          const a = node.querySelector("a.result__a");
+          if (!a) continue;
+          let href = a.getAttribute("href") || "";
+          try {
+            const u = new URL(href, "https://html.duckduckgo.com");
+            const uddg = u.searchParams.get("uddg");
+            if (uddg) href = uddg;
+          } catch {}
+          if (!/^https?:\/\//i.test(href)) continue;
+          const title = (a.textContent || "").replace(/\s+/g, " ").trim();
+          const snEl = node.querySelector(".result__snippet");
+          const snippet = (snEl?.textContent || "").replace(/\s+/g, " ").trim();
+          if (title) results.push({ title, url: href, snippet });
+        }
+      };
+
+      try {
+        if (engine === "wikipedia") {
+          await searchWiki();
+        } else {
+          try {
+            await searchDdg();
+          } catch {}
+          if (!results.length) {
+            await searchWiki();
+          }
+        }
+      } catch (err) {
+        return { summary: "Web search failed", status: "error", payload: { ok: false, error: err?.message || String(err) } };
+      }
+
+      if (!results.length) {
+        return { summary: `No results for "${q}"`, status: "done", payload: { ok: true, query: q, engine, results: [] } };
+      }
+
+      let openedTabIndex = null;
+      if (args.openTop && results[0]?.url) {
+        const tab = openSingleTab(results[0].url, false);
+        await new Promise((r) => setTimeout(r, 950));
+        openedTabIndex = Array.from(gBrowser.tabs || []).indexOf(tab);
+        addSource?.({ title: results[0].title, url: results[0].url });
+      } else {
+        for (const r of results.slice(0, 3)) {
+          addSource?.({ title: r.title, url: r.url });
+        }
+      }
+
+      return {
+        summary: `${engine === "wikipedia" ? "Wikipedia" : "Web"}: ${results.length} result${results.length === 1 ? "" : "s"}${openedTabIndex !== null && openedTabIndex >= 0 ? ` · opened #1 (tab [${openedTabIndex}])` : ""}`,
+        status: "done",
+        payload: {
+          ok: true,
+          query: q,
+          engine,
+          openedTabIndex: openedTabIndex !== null && openedTabIndex >= 0 ? openedTabIndex : undefined,
+          results
+        }
+      };
+    }
+
     return { summary: `Unknown tool: ${name}`, status: "error", payload: { ok: false, error: `Unknown tool: ${name}` } };
   }
 
@@ -4222,6 +4337,12 @@
       sub: cmd.sub,
       badge: `/${cmd.id}`,
       onSelect() {
+        if (cmd.requiresArg) {
+          promptInput.value = `/${cmd.id} `;
+          autoResizePrompt();
+          promptInput.focus();
+          return;
+        }
         promptInput.value = "";
         autoResizePrompt();
         executeSlashCommand(cmd);
@@ -4270,6 +4391,39 @@
       const pair = [active, tabs[idx + 1] || tabs[idx - 1]].filter(Boolean);
       const res = splitTabsWithZen(pair, "vsep");
       showToast(res.ok ? `Split ${res.count} tabs side-by-side` : (res.error || "Split View unavailable"), res.ok ? "info" : "warn");
+      return;
+    }
+    if (cmd.action === "wiki") {
+      if (!extraText) {
+        promptInput.value = "/wiki ";
+        autoResizePrompt();
+        promptInput.focus();
+        showToast("Type a topic after /wiki", "info");
+        return;
+      }
+      runUserPrompt(`Search Wikipedia for "${extraText}" using web_search (engine: "wikipedia", openTop: true), read the opened page with read_tab_content, and write a clear, well-structured summary with key takeaways.`);
+      return;
+    }
+    if (cmd.action === "search") {
+      if (!extraText) {
+        promptInput.value = "/search ";
+        autoResizePrompt();
+        promptInput.focus();
+        showToast("Type a query after /search", "info");
+        return;
+      }
+      runUserPrompt(`Search the web for "${extraText}" using web_search. Open and read the best matching page if needed, then summarize the answer clearly with sources.`);
+      return;
+    }
+    if (cmd.action === "open_site") {
+      if (!extraText) {
+        promptInput.value = "/open ";
+        autoResizePrompt();
+        promptInput.focus();
+        showToast("Type a website or topic after /open", "info");
+        return;
+      }
+      runUserPrompt(`Find the best matching or official website for "${extraText}" using web_search and open it in a tab using open_tabs (or openTop: true).`);
       return;
     }
     if (cmd.prompt) {
