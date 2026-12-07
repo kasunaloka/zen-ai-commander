@@ -290,5 +290,16 @@ test("formatCompactDom reduces payload size significantly vs JSON", () => {
   assert(grouped.includes('[in: "Coldplay - Yellow"]'), "Row context [in: ...] missing");
 });
 
+test("Voice engine & animated dot-circle orb helpers exist cleanly", () => {
+  assert(ucSource.includes("function buildDotCircleOrbSvg("), "Missing buildDotCircleOrbSvg");
+  assert(ucSource.includes("function toggleVoiceInput("), "Missing toggleVoiceInput");
+  assert(ucSource.includes("function stopVoiceAll("), "Missing stopVoiceAll");
+  assert(cssSource.includes("@keyframes zac-orb-spin"), "Missing dot-circle orb keyframes");
+  const fnMatch = ucSource.match(/function stripMarkdownForSpeech\(md\) \{[\s\S]*?\n  \}/);
+  assert(fnMatch, "stripMarkdownForSpeech not found");
+  const strip = new Function(`${fnMatch[0]}; return stripMarkdownForSpeech;`)();
+  assert.strictEqual(strip("**Hello** [world](https://example.com) `code`"), "Hello world code");
+});
+
 console.log(`\nSummary: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

@@ -768,6 +768,29 @@
       ["path", { d: "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" }],
       ["polyline", { points: "7 10 12 15 17 10" }],
       ["line", { x1: "12", y1: "15", x2: "12", y2: "3" }]
+    ],
+    mic: [
+      ["path", { d: "M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" }],
+      ["path", { d: "M19 10v2a7 7 0 0 1-14 0v-2" }],
+      ["line", { x1: "12", y1: "19", x2: "12", y2: "22" }]
+    ],
+    micOff: [
+      ["line", { x1: "2", y1: "2", x2: "22", y2: "22" }],
+      ["path", { d: "M18.89 13.23A7.12 7.12 0 0 0 19 12v-2" }],
+      ["path", { d: "M5 10v2a7 7 0 0 0 12 5" }],
+      ["path", { d: "M15 9.34V5a3 3 0 0 0-5.68-1.33" }],
+      ["path", { d: "M9 9v3a3 3 0 0 0 5.12 2.12" }],
+      ["line", { x1: "12", y1: "19", x2: "12", y2: "22" }]
+    ],
+    volume: [
+      ["polygon", { points: "11 5 6 9 2 9 2 15 6 15 11 19 11 5" }],
+      ["path", { d: "M15.54 8.46a5 5 0 0 1 0 7.07" }],
+      ["path", { d: "M19.07 4.93a10 10 0 0 1 0 14.14" }]
+    ],
+    volumeOff: [
+      ["polygon", { points: "11 5 6 9 2 9 2 15 6 15 11 19 11 5" }],
+      ["line", { x1: "22", y1: "9", x2: "16", y2: "15" }],
+      ["line", { x1: "16", y1: "9", x2: "22", y2: "15" }]
     ]
   };
 
@@ -853,7 +876,8 @@
     const fallbackModel = getStrPref("fallbackModel", "").trim();
     const sidebarDock = getBoolPref("sidebarDock", false);
     const pageAware = getBoolPref("pageAware", true);
-    return { providerKey, preset, baseUrl, model, fallbackModel, sidebarDock, pageAware, apiKey, shortcut, confirmThreshold, accent, bgColor, fontSize, iconSize, uiSize, panelMove, webControl };
+    const voiceAutoSpeak = getBoolPref("voiceAutoSpeak", true);
+    return { providerKey, preset, baseUrl, model, fallbackModel, sidebarDock, pageAware, voiceAutoSpeak, apiKey, shortcut, confirmThreshold, accent, bgColor, fontSize, iconSize, uiSize, panelMove, webControl };
   }
 
   const DEFAULT_SIDEBAR_ACTIONS = ["summarize", "sleep", "split", "settings"];
@@ -4230,12 +4254,28 @@
   let fabSubEl;
   let fabPauseBtn;
   let fabHeadActionBtn;
+  let fabMicBtn;
+  let fabVoiceStage;
+  let fabVoiceOrb;
+  let fabVoiceCaption;
+  let composerMicBtn;
+  let voiceReplyBtn;
 
   // Runtime State
   let conversation = [];
   let activeThreadId = null;
   let hasUnreadDone = false;
   let isSidebarOpen = false;
+  let voiceState = "idle"; // "idle" | "listening" | "transcribing" | "speaking"
+  let voiceMediaStream = null;
+  let voiceRecorder = null;
+  let voiceAudioCtx = null;
+  let voiceAnalyser = null;
+  let voiceRafId = null;
+  let voiceChunks = [];
+  let voiceSpeechRec = null;
+  let voiceTriggeredTurn = false;
+  let voiceCancelFlag = false;
   let attachedContexts = [];
   let pendingUndoNotes = [];
   let isBusy = false;
@@ -5051,6 +5091,428 @@
     }
   }
 
+  // ---------------- Voice Engine & Animated Dot-Circle Orb ----------------
+
+  function buildDotCircleOrbSvg(size = 76) {
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("viewBox", "0 0 88 88");
+    svg.setAttribute("width", String(size));
+    svg.setAttribute("height", String(size));
+    svg.setAttribute("class", "zac-dot-orb-svg");
+    svg.setAttribute("aria-hidden", "true");
+
+    const cx = 44;
+    const cy = 44;
+
+    const outerGroup = document.createElementNS(SVG_NS, "g");
+    outerGroup.setAttribute("class", "zac-orb-ring zac-orb-ring-outer");
+    const outerCount = 18;
+    const outerR = 30;
+    for (let i = 0; i < outerCount; i++) {
+      const angle = (i / outerCount) * Math.PI * 2;
+      const dot = document.createElementNS(SVG_NS, "circle");
+      dot.setAttribute("class", "zac-orb-dot zac-orb-dot-outer");
+      dot.setAttribute("cx", (cx + outerR * Math.cos(angle)).toFixed(2));
+      dot.setAttribute("cy", (cy + outerR * Math.sin(angle)).toFixed(2));
+      dot.setAttribute("r", "2.6");
+      dot.dataset.angle = angle.toFixed(4);
+      dot.dataset.baseR = String(outerR);
+      dot.style.animationDelay = `${(i * 0.08).toFixed(2)}s`;
+      outerGroup.append(dot);
+    }
+
+    const innerGroup = document.createElementNS(SVG_NS, "g");
+    innerGroup.setAttribute("class", "zac-orb-ring zac-orb-ring-inner");
+    const innerCount = 10;
+    const innerR = 17;
+    for (let i = 0; i < innerCount; i++) {
+      const angle = (i / innerCount) * Math.PI * 2;
+      const dot = document.createElementNS(SVG_NS, "circle");
+      dot.setAttribute("class", "zac-orb-dot zac-orb-dot-inner");
+      dot.setAttribute("cx", (cx + innerR * Math.cos(angle)).toFixed(2));
+      dot.setAttribute("cy", (cy + innerR * Math.sin(angle)).toFixed(2));
+      dot.setAttribute("r", "1.9");
+      dot.dataset.angle = angle.toFixed(4);
+      dot.dataset.baseR = String(innerR);
+      dot.style.animationDelay = `${(i * 0.12).toFixed(2)}s`;
+      innerGroup.append(dot);
+    }
+
+    const coreDot = document.createElementNS(SVG_NS, "circle");
+    coreDot.setAttribute("class", "zac-orb-core");
+    coreDot.setAttribute("cx", String(cx));
+    coreDot.setAttribute("cy", String(cy));
+    coreDot.setAttribute("r", "4.2");
+
+    svg.append(outerGroup, innerGroup, coreDot);
+    return svg;
+  }
+
+  function updateOrbAudioReactive(level = 0) {
+    if (!fabVoiceOrb) return;
+    const clamped = Math.max(0, Math.min(1, Number(level) || 0));
+    fabWrap?.style.setProperty("--zac-voice-level", clamped.toFixed(3));
+    const cx = 44;
+    const cy = 44;
+    const now = Date.now() / 180;
+    const outerDots = fabVoiceOrb.querySelectorAll(".zac-orb-dot-outer");
+    outerDots.forEach((dot, idx) => {
+      const a = Number(dot.dataset.angle) || 0;
+      const wave = Math.sin(now + idx * 0.65) * 2.2 * clamped;
+      const rad = 30 + clamped * 6.5 + wave;
+      dot.setAttribute("cx", (cx + rad * Math.cos(a)).toFixed(2));
+      dot.setAttribute("cy", (cy + rad * Math.sin(a)).toFixed(2));
+      dot.setAttribute("r", (2.5 + clamped * 1.35).toFixed(2));
+    });
+    const innerDots = fabVoiceOrb.querySelectorAll(".zac-orb-dot-inner");
+    innerDots.forEach((dot, idx) => {
+      const a = Number(dot.dataset.angle) || 0;
+      const wave = Math.cos(now * 1.2 + idx * 0.8) * 1.8 * clamped;
+      const rad = 17 + clamped * 4.2 + wave;
+      dot.setAttribute("cx", (cx + rad * Math.cos(a)).toFixed(2));
+      dot.setAttribute("cy", (cy + rad * Math.sin(a)).toFixed(2));
+      dot.setAttribute("r", (1.8 + clamped * 0.9).toFixed(2));
+    });
+  }
+
+  function setVoiceState(nextState, caption = "") {
+    voiceState = nextState || "idle";
+    if (fabWrap) {
+      fabWrap.dataset.voice = voiceState;
+      fabWrap.classList.toggle("zac-voice-active", voiceState !== "idle");
+    }
+    if (fabMicBtn) {
+      fabMicBtn.classList.toggle("active", voiceState === "listening");
+      fabMicBtn.replaceChildren(icon(voiceState === "listening" ? "stop" : "mic", 13));
+      fabMicBtn.title = voiceState === "listening" ? "Stop listening" : "Voice command (speak)";
+    }
+    if (composerMicBtn) {
+      composerMicBtn.classList.toggle("active", voiceState === "listening");
+      composerMicBtn.replaceChildren(icon(voiceState === "listening" ? "stop" : "mic", 12));
+    }
+    if (fabVoiceCaption) {
+      if (caption) fabVoiceCaption.textContent = caption;
+      else if (voiceState === "listening") fabVoiceCaption.textContent = "Listening… speak now";
+      else if (voiceState === "transcribing") fabVoiceCaption.textContent = "Understanding voice…";
+      else if (voiceState === "speaking") fabVoiceCaption.textContent = "Speaking reply… (click orb to stop)";
+      else fabVoiceCaption.textContent = "Click mic to talk";
+    }
+    if (voiceState === "listening") {
+      setFabStatus("Listening…");
+    } else if (voiceState === "transcribing") {
+      setFabStatus("Transcribing…");
+    } else if (voiceState === "speaking") {
+      setFabStatus("Speaking…");
+    } else {
+      updateOrbAudioReactive(0);
+      if (!isBusy) updateSidebarControllerIdle();
+    }
+  }
+
+  function releaseVoiceMic() {
+    if (voiceRafId !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(voiceRafId);
+      voiceRafId = null;
+    }
+    if (voiceAudioCtx) {
+      try { voiceAudioCtx.close(); } catch {}
+      voiceAudioCtx = null;
+      voiceAnalyser = null;
+    }
+    if (voiceMediaStream) {
+      try { voiceMediaStream.getTracks().forEach((t) => t.stop()); } catch {}
+      voiceMediaStream = null;
+    }
+    voiceRecorder = null;
+  }
+
+  function stopSpeaking() {
+    try { window.speechSynthesis?.cancel(); } catch {}
+    if (voiceState === "speaking") setVoiceState("idle");
+  }
+
+  function stopVoiceAll() {
+    voiceCancelFlag = true;
+    if (voiceSpeechRec) {
+      try { voiceSpeechRec.abort(); } catch {}
+      voiceSpeechRec = null;
+    }
+    if (voiceRecorder && voiceRecorder.state !== "inactive") {
+      try { voiceRecorder.stop(); } catch {}
+    }
+    releaseVoiceMic();
+    stopSpeaking();
+    setVoiceState("idle");
+  }
+
+  function stripMarkdownForSpeech(md) {
+    return String(md || "")
+      .replace(/```[\s\S]*?```/g, " code block. ")
+      .replace(/`([^`]+)`/g, "$1")
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/[#*_>~|]+/g, " ")
+      .replace(/https?:\/\/\S+/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 480);
+  }
+
+  function speakVoiceReply(text) {
+    if (!window.speechSynthesis) return;
+    const clean = stripMarkdownForSpeech(text);
+    if (!clean) return;
+    try {
+      window.speechSynthesis.cancel();
+      const utt = new SpeechSynthesisUtterance(clean);
+      utt.rate = 1.04;
+      utt.onstart = () => {
+        setVoiceState("speaking", clean.slice(0, 46) + (clean.length > 46 ? "…" : ""));
+      };
+      utt.onend = () => {
+        if (voiceState === "speaking") setVoiceState("idle");
+      };
+      utt.onerror = () => {
+        if (voiceState === "speaking") setVoiceState("idle");
+      };
+      window.speechSynthesis.speak(utt);
+    } catch {}
+  }
+
+  async function blobToBase64(blob) {
+    const buf = await blob.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    let bin = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return btoa(bin);
+  }
+
+  async function transcribeAudioBlob(blob) {
+    const cfg = getConfig();
+    const mimeType = (blob.type || "audio/webm").split(";")[0];
+
+    // Prefer Gemini native multimodal audio transcription (works with English, Sinhala & Sinhlish!)
+    const geminiKey = getStrPref("apiKey.gemini", "").trim();
+    if (geminiKey) {
+      const b64 = await blobToBase64(blob);
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`;
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{
+            parts: [
+              { text: "Transcribe this voice command accurately in the speaker's original language (English, Sinhala, or Sinhlish). Return ONLY the transcribed text, no quotes or commentary. If silent or unintelligible, return empty string." },
+              { inline_data: { mime_type: mimeType, data: b64 } }
+            ]
+          }]
+        })
+      });
+      if (!res.ok) {
+        const errTxt = await res.text().catch(() => "");
+        throw new Error(`Gemini voice error (${res.status}): ${errTxt.slice(0, 140)}`);
+      }
+      const data = await res.json();
+      const parts = data?.candidates?.[0]?.content?.parts || [];
+      return parts.map((p) => p.text || "").join(" ").trim();
+    }
+
+    // Fallback: OpenAI-compatible /audio/transcriptions (Whisper)
+    const openaiKey = getStrPref("apiKey.openai", "").trim() || (cfg.providerKey === "custom" ? cfg.apiKey : "");
+    const sttBase = cfg.providerKey === "custom" && cfg.baseUrl ? cfg.baseUrl : "https://api.openai.com/v1";
+    if (openaiKey) {
+      const fd = new FormData();
+      const ext = mimeType.includes("ogg") ? "ogg" : "webm";
+      fd.append("file", blob, `voice.${ext}`);
+      fd.append("model", "whisper-1");
+      const res = await fetch(`${sttBase}/audio/transcriptions`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${openaiKey}` },
+        body: fd
+      });
+      if (!res.ok) throw new Error(`Audio transcription error (${res.status})`);
+      const data = await res.json();
+      return String(data?.text || "").trim();
+    }
+
+    throw new Error("Add a Gemini or OpenAI API key in Settings to enable voice transcription.");
+  }
+
+  async function toggleVoiceInput() {
+    if (voiceState === "speaking") {
+      stopSpeaking();
+      return;
+    }
+    if (voiceState === "listening") {
+      // Stop recording and transcribe what we captured
+      voiceCancelFlag = false;
+      if (voiceRecorder && voiceRecorder.state !== "inactive") {
+        try { voiceRecorder.stop(); } catch {}
+      }
+      if (voiceSpeechRec) {
+        try { voiceSpeechRec.stop(); } catch {}
+      }
+      return;
+    }
+    if (voiceState === "transcribing" || isBusy) return;
+
+    ensureFloatingFab();
+    stopSpeaking();
+    voiceCancelFlag = false;
+
+    const geminiKey = getStrPref("apiKey.gemini", "").trim();
+    const openaiKey = getStrPref("apiKey.openai", "").trim();
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+    // If no Gemini/OpenAI key is set but native SpeechRecognition exists, use Web Speech API directly
+    if (!geminiKey && !openaiKey && SpeechRec) {
+      try {
+        const rec = new SpeechRec();
+        voiceSpeechRec = rec;
+        rec.interimResults = true;
+        rec.maxAlternatives = 1;
+        let finalTranscript = "";
+        setVoiceState("listening", "Listening… speak now");
+        rec.onresult = (ev) => {
+          let txt = "";
+          for (let i = 0; i < ev.results.length; i++) txt += ev.results[i][0].transcript;
+          finalTranscript = txt.trim();
+          if (fabVoiceCaption && finalTranscript) fabVoiceCaption.textContent = finalTranscript.slice(0, 48);
+        };
+        rec.onerror = (ev) => {
+          voiceSpeechRec = null;
+          setVoiceState("idle");
+          showToast(`Voice error: ${ev.error || "mic unavailable"}`, "warn");
+        };
+        rec.onend = () => {
+          voiceSpeechRec = null;
+          if (!voiceCancelFlag && finalTranscript) {
+            setVoiceState("idle");
+            voiceTriggeredTurn = true;
+            openCommander(true);
+            runUserPrompt(finalTranscript);
+          } else {
+            setVoiceState("idle");
+          }
+        };
+        rec.start();
+        return;
+      } catch {}
+    }
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      showToast("Microphone API unavailable in this window", "warn");
+      return;
+    }
+
+    try {
+      voiceMediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (err) {
+      showToast(`Mic permission denied: ${err?.message || "check Zen mic access"}`, "warn");
+      return;
+    }
+
+    voiceChunks = [];
+    const mimeCandidates = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/webm", "audio/ogg"];
+    const chosenMime = typeof MediaRecorder !== "undefined"
+      ? (mimeCandidates.find((m) => MediaRecorder.isTypeSupported?.(m)) || "")
+      : "";
+
+    try {
+      voiceRecorder = chosenMime
+        ? new MediaRecorder(voiceMediaStream, { mimeType: chosenMime })
+        : new MediaRecorder(voiceMediaStream);
+    } catch (err) {
+      releaseVoiceMic();
+      showToast(`Voice recorder failed: ${err?.message || err}`, "warn");
+      return;
+    }
+
+    voiceRecorder.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) voiceChunks.push(ev.data);
+    };
+
+    voiceRecorder.onstop = async () => {
+      const chunks = voiceChunks.slice();
+      const mime = voiceRecorder?.mimeType || chosenMime || "audio/webm";
+      releaseVoiceMic();
+      if (voiceCancelFlag || !chunks.length) {
+        setVoiceState("idle");
+        return;
+      }
+      setVoiceState("transcribing", "Understanding voice…");
+      try {
+        const blob = new Blob(chunks, { type: mime });
+        const transcript = await transcribeAudioBlob(blob);
+        if (!transcript) {
+          setVoiceState("idle");
+          showToast("Didn't catch that — try speaking again", "warn");
+          return;
+        }
+        setVoiceState("idle");
+        voiceTriggeredTurn = true;
+        if (promptInput) {
+          promptInput.value = transcript;
+          autoResizePrompt();
+        }
+        showToast(`Voice: "${transcript.slice(0, 42)}"`);
+        runUserPrompt(transcript);
+      } catch (err) {
+        setVoiceState("idle");
+        showToast(err?.message || "Voice transcription failed", "warn");
+      }
+    };
+
+    // Real-time AudioContext Analyser for reactive dot-circle animation + auto-silence stop
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) {
+        voiceAudioCtx = new AC();
+        const src = voiceAudioCtx.createMediaStreamSource(voiceMediaStream);
+        voiceAnalyser = voiceAudioCtx.createAnalyser();
+        voiceAnalyser.fftSize = 128;
+        src.connect(voiceAnalyser);
+        const dataArr = new Uint8Array(voiceAnalyser.frequencyBinCount);
+        const startedAt = Date.now();
+        let heardSpeech = false;
+        let lastLoudAt = startedAt;
+
+        const tick = () => {
+          if (voiceState !== "listening" || !voiceAnalyser) return;
+          voiceAnalyser.getByteTimeDomainData(dataArr);
+          let sumSq = 0;
+          for (let i = 0; i < dataArr.length; i++) {
+            const v = (dataArr[i] - 128) / 128;
+            sumSq += v * v;
+          }
+          const rms = Math.sqrt(sumSq / dataArr.length);
+          const norm = Math.min(1, rms * 4.8);
+          updateOrbAudioReactive(norm);
+
+          const now = Date.now();
+          if (rms > 0.032) {
+            heardSpeech = true;
+            lastLoudAt = now;
+          }
+          // Auto-stop after 1.7s of silence once speech was heard, or max 20s
+          if ((heardSpeech && (now - lastLoudAt) > 1700) || (now - startedAt) > 20000) {
+            if (voiceRecorder && voiceRecorder.state !== "inactive") {
+              try { voiceRecorder.stop(); } catch {}
+            }
+            return;
+          }
+          voiceRafId = requestAnimationFrame(tick);
+        };
+        voiceRafId = requestAnimationFrame(tick);
+      }
+    } catch {}
+
+    setVoiceState("listening", "Listening… speak now");
+    voiceRecorder.start();
+  }
+
   function updateSidebarControllerIdle() {
     if (!fabWrap || isBusy) return;
     const cfg = getConfig();
@@ -5231,7 +5693,18 @@
     const progressTrack = make("div", { class: "zac-sc-progress" });
     progressTrack.append(make("div", { class: "zac-sc-progress-fill" }));
 
-    expandInner.append(head, progressTrack);
+    // ---- Animated Dot-Circle Voice Orb Stage (expands when voice is active or hovering) ----
+    fabVoiceStage = make("div", { class: "zac-voice-stage" });
+    fabVoiceOrb = make("button", { class: "zac-voice-orb-btn", type: "button", title: "Click to talk or stop voice" });
+    fabVoiceOrb.append(buildDotCircleOrbSvg(72));
+    fabVoiceOrb.addEventListener("click", (e) => {
+      e.stopPropagation();
+      toggleVoiceInput();
+    }, { signal: instanceAbort.signal });
+    fabVoiceCaption = make("div", { class: "zac-voice-caption", text: "Click orb or mic to talk" });
+    fabVoiceStage.append(fabVoiceOrb, fabVoiceCaption);
+
+    expandInner.append(fabVoiceStage, head, progressTrack);
     expandWrap.append(expandInner);
 
     // ---- Compact Pill Control Row (always visible in Zen Sidebar, matches Zen Media Controller) ----
@@ -5257,6 +5730,14 @@
     fabIdleControls = make("div", { class: "zac-sc-controls zac-sc-idle-controls" });
     renderSidebarQuickActions();
 
+    // Dedicated Voice Mic button right on the Zen Sidebar Controller bar
+    fabMicBtn = make("button", { class: "zac-sc-ctrl-btn zac-sc-mic", type: "button", title: "Voice command (speak)" });
+    fabMicBtn.append(icon("mic", 13));
+    fabMicBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      toggleVoiceInput();
+    }, { signal: instanceAbort.signal });
+
     // Active/Busy controls (Pause/Resume + Stop)
     const busyControls = make("div", { class: "zac-sc-controls zac-sc-busy-controls" });
     fabPauseBtn = make("button", { class: "zac-sc-ctrl-btn zac-sc-pause", type: "button", title: "Pause & take over manually" });
@@ -5279,7 +5760,7 @@
 
     busyControls.append(fabPauseBtn, fabStopBtn);
 
-    bar.append(fabBtn, fabStatusWrap, fabIdleControls, busyControls);
+    bar.append(fabBtn, fabStatusWrap, fabMicBtn, fabIdleControls, busyControls);
     card.append(expandWrap, bar);
     fabWrap.append(card);
 
@@ -6022,6 +6503,10 @@
       if (!isCommanderOpen()) hasUnreadDone = true;
       uiTurn.setContent(finalText, false);
       updateContextIndicator();
+      if (voiceTriggeredTurn && getConfig().voiceAutoSpeak) {
+        speakVoiceReply(finalText);
+      }
+      voiceTriggeredTurn = false;
     } catch (err) {
       uiTurn.finishReasoning();
       if (err?.name === "AbortError") {
@@ -7138,8 +7623,31 @@
       promptInput.focus();
     });
 
+    composerMicBtn = make("button", { class: "zac-tool-pill", type: "button", title: "Voice input (speak command)" });
+    composerMicBtn.append(icon("mic", 12));
+    composerMicBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      toggleVoiceInput();
+    });
+
+    voiceReplyBtn = make("button", {
+      class: `zac-tool-pill${getConfig().voiceAutoSpeak ? " active" : ""}`,
+      type: "button",
+      title: "Auto-speak voice replies (TTS)"
+    });
+    voiceReplyBtn.append(icon(getConfig().voiceAutoSpeak ? "volume" : "volumeOff", 12));
+    voiceReplyBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const next = !getConfig().voiceAutoSpeak;
+      setBoolPref("voiceAutoSpeak", next);
+      voiceReplyBtn.classList.toggle("active", next);
+      voiceReplyBtn.replaceChildren(icon(next ? "volume" : "volumeOff", 12));
+      if (!next) stopSpeaking();
+      showToast(next ? "Voice replies ON" : "Voice replies OFF");
+    });
+
     contextBadge = make("span", { class: "zac-context-pill" });
-    composerLeft.append(slashBtn, mentionBtn, pageAwareBtn, modelSelectorBtn, contextBadge);
+    composerLeft.append(slashBtn, mentionBtn, pageAwareBtn, composerMicBtn, voiceReplyBtn, modelSelectorBtn, contextBadge);
 
     sendBtn = make("button", { class: "zac-send-btn", type: "button", title: "Send (Enter)" });
     sendBtn.append(icon("arrowUp", 14));
@@ -7476,6 +7984,7 @@
   let injectRetryTimer = null;
 
   window.__zacCleanup = () => {
+    try { stopVoiceAll(); } catch {}
     try { activeAbort?.abort(); } catch {}
     try { instanceAbort.abort(); } catch {}
     if (injectRetryTimer) {

@@ -2410,7 +2410,8 @@
 
 #zac-fab .zac-sc-card:hover .zac-sc-expand,
 #zac-fab.zac-fab-busy .zac-sc-expand,
-#zac-fab.zac-fab-paused .zac-sc-expand {
+#zac-fab.zac-fab-paused .zac-sc-expand,
+#zac-fab.zac-voice-active .zac-sc-expand {
   grid-template-rows: 1fr;
   opacity: 1;
 }
@@ -2867,4 +2868,172 @@
   white-space: nowrap;
   min-width: 0;
   flex: 1;
+}
+
+/* ---------------- Animated Dot-Circle Voice Orb (Sidebar Controller & Composer) ---------------- */
+
+#zac-fab .zac-voice-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 10px 10px 4px;
+}
+
+#zac-fab button.zac-voice-orb-btn {
+  width: 76px;
+  height: 76px;
+  border-radius: 999px;
+  border: none;
+  background: radial-gradient(
+    circle at center,
+    color-mix(in srgb, var(--zac-accent, #8b7cff) 16%, transparent) 0%,
+    transparent 70%
+  );
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 0.18s ease, background 0.2s ease;
+}
+
+#zac-fab button.zac-voice-orb-btn:hover {
+  transform: scale(1.05);
+}
+
+#zac-fab .zac-dot-orb-svg {
+  display: block;
+  overflow: visible;
+}
+
+#zac-fab .zac-orb-ring {
+  transform-box: view-box;
+  transform-origin: 44px 44px;
+}
+
+#zac-fab .zac-orb-ring-outer {
+  animation: zac-orb-spin 16s linear infinite;
+}
+
+#zac-fab .zac-orb-ring-inner {
+  animation: zac-orb-spin-rev 11s linear infinite;
+}
+
+#zac-fab .zac-orb-dot {
+  fill: var(--zac-accent, #8b7cff);
+  opacity: 0.72;
+  animation: zac-orb-dot-breathe 2.4s ease-in-out infinite;
+}
+
+#zac-fab .zac-orb-dot-inner {
+  opacity: 0.48;
+}
+
+#zac-fab .zac-orb-core {
+  fill: var(--zac-accent, #8b7cff);
+  opacity: 0.85;
+  transform-box: view-box;
+  transform-origin: 44px 44px;
+  animation: zac-orb-core-pulse 2.2s ease-in-out infinite;
+}
+
+/* Listening state: faster energetic rotation + bright audio-reactive glow */
+#zac-fab[data-voice="listening"] .zac-sc-card {
+  border-color: color-mix(in srgb, var(--zac-accent, #8b7cff) 78%, var(--zac-border-strong, rgba(255, 255, 255, 0.2)));
+  box-shadow: 0 6px 24px color-mix(in srgb, var(--zac-accent, #8b7cff) 24%, rgba(0, 0, 0, 0.5));
+}
+
+#zac-fab[data-voice="listening"] .zac-orb-ring-outer {
+  animation-duration: 5.5s;
+}
+
+#zac-fab[data-voice="listening"] .zac-orb-ring-inner {
+  animation-duration: 3.8s;
+}
+
+#zac-fab[data-voice="listening"] .zac-orb-dot {
+  opacity: 0.96;
+  animation-duration: 0.85s;
+}
+
+/* Transcribing / Thinking state: crisp orbital shimmer */
+#zac-fab[data-voice="transcribing"] .zac-orb-ring-outer,
+#zac-fab.zac-fab-busy .zac-orb-ring-outer {
+  animation-duration: 3.2s;
+}
+
+#zac-fab[data-voice="transcribing"] .zac-orb-ring-inner,
+#zac-fab.zac-fab-busy .zac-orb-ring-inner {
+  animation-duration: 2.2s;
+}
+
+/* Speaking state: smooth rhythmic wave */
+#zac-fab[data-voice="speaking"] .zac-orb-ring-outer {
+  animation-duration: 7.5s;
+}
+
+#zac-fab[data-voice="speaking"] .zac-orb-dot {
+  opacity: 0.92;
+  animation: zac-orb-dot-speak 0.95s ease-in-out infinite;
+}
+
+#zac-fab .zac-voice-caption {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--zac-muted, #a1a1aa);
+  text-align: center;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 6px;
+}
+
+#zac-fab[data-voice="listening"] .zac-voice-caption,
+#zac-fab[data-voice="speaking"] .zac-voice-caption {
+  color: var(--zac-accent, #8b7cff);
+}
+
+#zac-fab button.zac-sc-mic {
+  flex-shrink: 0;
+}
+
+#zac-fab button.zac-sc-mic.active,
+.zac-tool-pill.active {
+  color: var(--zac-accent, #8b7cff) !important;
+  background: color-mix(in srgb, var(--zac-accent, #8b7cff) 16%, transparent) !important;
+  border-color: color-mix(in srgb, var(--zac-accent, #8b7cff) 52%, transparent) !important;
+}
+
+@container (max-width: 118px) {
+  #zac-fab button.zac-sc-mic {
+    display: none !important;
+  }
+}
+
+@keyframes zac-orb-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes zac-orb-spin-rev {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+@keyframes zac-orb-dot-breathe {
+  0%, 100% { opacity: 0.38; }
+  50% { opacity: 0.95; }
+}
+
+@keyframes zac-orb-dot-speak {
+  0%, 100% { opacity: 0.42; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1.25); }
+}
+
+@keyframes zac-orb-core-pulse {
+  0%, 100% { transform: scale(0.86); opacity: 0.6; }
+  50% { transform: scale(1.18); opacity: 1; }
 }
