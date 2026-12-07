@@ -56,3 +56,5 @@ A monochrome obsidian, keyboard-first agentic AI command bar for **Zen Browser**
 | `extensions.zenaicommander.fallbackModel` | *(empty)* | Optional backup model ID used automatically if the primary model returns HTTP `429` or `503` |
 | `extensions.zenaicommander.sidebarActions` | `["summarize","sleep","split","settings"]` | JSON array of 4 command IDs shown in the Zen Sidebar AI Controller |
 | `extensions.zenaicommander.threadsJson` | `[]` | Saved recent chat threads persisted locally in your profile |
+| `extensions.zenaicommander.sidebarDock` | `false` | Dock Zen AI Commander as a persistent right-side split sidebar (Dia/Comet mode) |
+| `extensions.zenaicommander.pageAware` | `true` | Automatically include active tab context in chat prompts |

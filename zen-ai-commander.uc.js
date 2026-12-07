@@ -17,6 +17,9 @@
   const SVG_NS = "http://www.w3.org/2000/svg";
 
   const PANEL_ID = "zac-panel";
+  const SIDEBAR_HOST_ID = "zac-sidebar-host";
+  const SIDEBAR_SPLITTER_ID = "zac-sidebar-splitter";
+  const CONTEXT_MENU_ID = "zac-page-ctx-menu";
   const BUTTON_ID = "zac-toolbar-button";
   const FAB_ID = "zac-fab";
   const PREF_PREFIX = "extensions.zenaicommander.";
@@ -114,6 +117,9 @@
     { id: "wiki", icon: "book", label: "Wiki & summarize", sub: "/wiki <topic> — open topic page & summarize", action: "wiki", requiresArg: true },
     { id: "search", icon: "search", label: "Web search", sub: "/search <query> — search online & answer", action: "search", requiresArg: true },
     { id: "open", icon: "globe", label: "Find & open site", sub: "/open <topic> — find & open the right website", action: "open_site", requiresArg: true },
+    { id: "agent", icon: "cpu", label: "Web Agent (Comet)", sub: "/agent <goal> — autonomously navigate & act on websites", action: "agent", requiresArg: true },
+    { id: "compare", icon: "columns", label: "Compare open tabs", sub: "Synthesize & compare open tabs in a table", prompt: "List my open tabs, read the relevant comparison pages using read_tab_content, and present a clear side-by-side comparison table." },
+    { id: "fill", icon: "terminal", label: "Fill form from tabs", sub: "Fill active page inputs using open tab context", prompt: "Inspect the form fields on the active tab using inspect_page, gather any relevant user/source details from my open tabs if needed, and fill out the form carefully (confirming before submitting)." },
     { id: "group", icon: "layers", label: "Auto-group tabs", sub: "Sort loose tabs into colored folders", prompt: "Group my ungrouped open tabs into clean Zen folders by topic with fitting colors and icons." },
     { id: "dupes", icon: "trash", label: "Close duplicates", sub: "Find and close repeated tabs", prompt: "Find and close duplicate open tabs." },
     { id: "sleep", icon: "moon", label: "Sleep all tabs", sub: "Unload inactive tabs to free RAM", action: "sleep" },
@@ -818,7 +824,9 @@
     const panelMove = rawMove === "fixed" ? "fixed" : "movable";
     const webControl = getBoolPref("webControl", true);
     const fallbackModel = getStrPref("fallbackModel", "").trim();
-    return { providerKey, preset, baseUrl, model, fallbackModel, apiKey, shortcut, confirmThreshold, accent, bgColor, fontSize, iconSize, uiSize, panelMove, webControl };
+    const sidebarDock = getBoolPref("sidebarDock", false);
+    const pageAware = getBoolPref("pageAware", true);
+    return { providerKey, preset, baseUrl, model, fallbackModel, sidebarDock, pageAware, apiKey, shortcut, confirmThreshold, accent, bgColor, fontSize, iconSize, uiSize, panelMove, webControl };
   }
 
   const DEFAULT_SIDEBAR_ACTIONS = ["summarize", "sleep", "split", "settings"];
@@ -1622,6 +1630,46 @@
           return;
         }
 
+        if (req.mode === "agent_hud") {
+          const oldBorder = doc.getElementById("zac-agent-border");
+          const oldHud = doc.getElementById("zac-agent-hud");
+          if (!req.active) {
+            if (oldBorder) oldBorder.remove();
+            if (oldHud) oldHud.remove();
+            send({ ok: true, cleared: true });
+            return;
+          }
+          const accent = req.accent || "#8B7CFF";
+          const root = doc.body || doc.documentElement;
+          if (!root) { send({ ok: false }); return; }
+
+          let border = oldBorder;
+          if (!border) {
+            border = doc.createElement("div");
+            border.id = "zac-agent-border";
+            border.style.cssText = "position:fixed;inset:0;z-index:2147483644;pointer-events:none;box-shadow:inset 0 0 0 2px " + accent + ", inset 0 0 26px rgba(139,124,255,0.26);transition:opacity 0.2s ease;";
+            root.appendChild(border);
+          }
+
+          let hud = oldHud;
+          if (!hud) {
+            hud = doc.createElement("div");
+            hud.id = "zac-agent-hud";
+            hud.style.cssText = "position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:2147483647;pointer-events:none;display:flex;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;background:rgba(15,15,18,0.92);color:#F5F5F7;font:600 12px/1.2 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;border:1px solid " + accent + ";box-shadow:0 6px 20px rgba(0,0,0,0.45);backdrop-filter:blur(8px);";
+            const dot = doc.createElement("span");
+            dot.style.cssText = "width:7px;height:7px;border-radius:999px;background:" + accent + ";display:inline-block;";
+            const lbl = doc.createElement("span");
+            lbl.className = "zac-hud-text";
+            hud.appendChild(dot);
+            hud.appendChild(lbl);
+            root.appendChild(hud);
+          }
+          const lblEl = hud.querySelector(".zac-hud-text");
+          if (lblEl) lblEl.textContent = "Zen Agent · " + String(req.status || "Controlling page…");
+          send({ ok: true });
+          return;
+        }
+
         if (req.mode === "find") {
           const needle = String(req.query || "").trim();
           if (!needle) {
@@ -2247,6 +2295,27 @@
       return { ok: true, host };
     }
     return { ok: false, cancelled: true, error: `User denied website control permission on ${host}.` };
+  }
+
+  let lastControlledTab = null;
+
+  function setAgentHud(tab, active, statusText = "") {
+    if (!tab) return;
+    if (active) lastControlledTab = tab;
+    try {
+      runPageAgent(tab, {
+        mode: "agent_hud",
+        active: Boolean(active),
+        status: statusText,
+        accent: getConfig().accent
+      }).catch(() => {});
+    } catch {}
+  }
+
+  function clearAgentHud() {
+    const t = lastControlledTab || gBrowser.selectedTab;
+    lastControlledTab = null;
+    if (t) setAgentHud(t, false);
   }
 
   function runPageAgent(tab, payload) {
@@ -2880,6 +2949,7 @@
       }
       if (panel?.state === "open") minimizeToFab("Inspecting page…");
       else setFabStatus("Inspecting page…");
+      setAgentHud(tab, true, "Inspecting page…");
       if (tab !== gBrowser.selectedTab) gBrowser.selectedTab = tab;
       const res = await runPageAgent(tab, {
         mode: "inspect",
@@ -3011,6 +3081,7 @@
 
       if (panel?.state === "open") minimizeToFab(actionDesc);
       else setFabStatus(actionDesc);
+      setAgentHud(tab, true, actionDesc);
       if (tab !== gBrowser.selectedTab) gBrowser.selectedTab = tab;
 
       const res = await runPageAgent(tab, {
@@ -3084,6 +3155,7 @@
 
       if (panel?.state === "open") minimizeToFab(`Running ${steps.length} actions…`);
       else setFabStatus(`Running ${steps.length} actions…`);
+      setAgentHud(tab, true, `Running ${steps.length} batched actions…`);
       if (tab !== gBrowser.selectedTab) gBrowser.selectedTab = tab;
 
       const results = [];
@@ -3743,6 +3815,10 @@
   // ---------------- Redesigned UI & Agentic Mechanics ----------------
 
   let panel;
+  let sidebarHost;
+  let sidebarSplitter;
+  let dockBtn;
+  let pageAwareBtn;
   let shell;
   let headerTitle;
   let headerSub;
@@ -3817,6 +3893,7 @@
   let conversation = [];
   let activeThreadId = null;
   let hasUnreadDone = false;
+  let isSidebarOpen = false;
   let attachedContexts = [];
   let pendingUndoNotes = [];
   let isBusy = false;
@@ -4426,6 +4503,17 @@
       runUserPrompt(`Find the best matching or official website for "${extraText}" using web_search and open it in a tab using open_tabs (or openTop: true).`);
       return;
     }
+    if (cmd.action === "agent") {
+      if (!extraText) {
+        promptInput.value = "/agent ";
+        autoResizePrompt();
+        promptInput.focus();
+        showToast("Describe the browser task after /agent", "info");
+        return;
+      }
+      runUserPrompt(`[Autonomous Browser Agent Task] ${extraText}\nUse inspect_page, page_action, batch_page_actions, web_search, and read_tab_content step-by-step until this goal is completed.`);
+      return;
+    }
     if (cmd.prompt) {
       const full = extraText ? `${cmd.prompt}\nAdditional instruction: ${extraText}` : cmd.prompt;
       runUserPrompt(full);
@@ -4698,9 +4786,9 @@
   }
 
   function minimizeToFab(statusText = "") {
-    isMinimized = true;
+    isMinimized = !getConfig().sidebarDock;
     ensureFloatingFab();
-    if (panel?.state === "open") {
+    if (!getConfig().sidebarDock && panel?.state === "open") {
       try { panel.hidePopup(); } catch {}
     }
     if (fabWrap) {
@@ -4711,7 +4799,7 @@
 
   function restoreFromFab() {
     isMinimized = false;
-    openCommander();
+    openCommander(true);
   }
 
   function findZenSidebarMount() {
@@ -4811,7 +4899,7 @@
     fabBtn.append(icon("sparkle", 16));
     fabBtn.addEventListener("click", (e) => {
       e.stopPropagation();
-      if (panel?.state === "open") minimizeToFab();
+      if (isCommanderOpen()) minimizeToFab();
       else restoreFromFab();
     }, { signal: instanceAbort.signal });
 
@@ -4819,7 +4907,7 @@
     fabStatusText = make("span", { class: "zac-sc-bar-label", text: "Zen AI" });
     fabStatusWrap.append(fabStatusText);
     fabStatusWrap.addEventListener("click", () => {
-      if (panel?.state === "open") minimizeToFab();
+      if (isCommanderOpen()) minimizeToFab();
       else restoreFromFab();
     }, { signal: instanceAbort.signal });
 
@@ -5327,6 +5415,7 @@
     return [
       `Current Browser Context (${snap.tabs.length} open tabs):`,
       active ? `Active Tab: [${active.index}] ${active.title} — ${active.url}` : "Active Tab: none",
+      `Page-Aware Mode (Dia style): ${getConfig().pageAware ? "ON — if user refers to 'this', 'this page', or asks a general question about what they are viewing, read/inspect the active tab first." : "OFF"}`,
       `Zen Workspaces: ${wsSummary}`,
       `Zen Folders: ${folderSummary}`,
       "Open Tabs:",
@@ -5514,7 +5603,7 @@
       conversation.push({ role: "assistant", content: finalText });
       saveThreadSnapshot(activeThreadId, conversation[0]?.content || lastUserPrompt, activeConfig.model, conversation);
       renderRecents();
-      if (panel?.state !== "open") hasUnreadDone = true;
+      if (!isCommanderOpen()) hasUnreadDone = true;
       uiTurn.setContent(finalText, false);
       updateContextIndicator();
     } catch (err) {
@@ -5526,6 +5615,7 @@
         uiTurn.setError(err?.message || String(err));
       }
     } finally {
+      clearAgentHud();
       uiTurn.clearStreaming();
       activeAbort = null;
       setBusy(false);
@@ -5893,6 +5983,14 @@
     minBtn.append(icon("minus", 14));
     minBtn.addEventListener("click", () => minimizeToFab());
 
+    dockBtn = make("button", { class: "zac-icon-btn", type: "button", title: "Dock as Right Sidebar (Dia / Comet mode)" });
+    dockBtn.append(icon("columns", 14));
+    dockBtn.addEventListener("click", () => {
+      const next = !getConfig().sidebarDock;
+      setCommanderDockMode(next, true);
+      showToast(next ? "Docked as Right Sidebar" : "Switched to Floating Popup");
+    });
+
     gearBtn = make("button", { class: "zac-icon-btn", type: "button", title: "Settings" });
     gearBtn.append(icon("gear", 14));
     gearBtn.addEventListener("click", () => {
@@ -5907,9 +6005,9 @@
 
     const closeBtn = make("button", { class: "zac-icon-btn", type: "button", title: "Close (Esc)" });
     closeBtn.append(icon("close", 14));
-    closeBtn.addEventListener("click", () => panel.hidePopup());
+    closeBtn.addEventListener("click", () => closeCommander());
 
-    headerActions.append(newChatBtn, minBtn, gearBtn, closeBtn);
+    headerActions.append(newChatBtn, minBtn, dockBtn, gearBtn, closeBtn);
     const dragPill = make("div", { class: "zac-drag-pill", title: "Drag to move inside Zen · Double-click to center" });
     header.append(dragPill, brand, headerActions);
 
@@ -6577,8 +6675,23 @@
       openModelMenu();
     });
 
+    pageAwareBtn = make("button", {
+      class: `zac-tool-pill zac-page-aware-btn${getConfig().pageAware ? " active" : ""}`,
+      type: "button",
+      title: "Page-Aware Mode (Dia style): AI automatically considers your active tab"
+    });
+    pageAwareBtn.append(icon("globe", 12), make("span", { text: "Page" }));
+    pageAwareBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const next = !getConfig().pageAware;
+      setBoolPref("pageAware", next);
+      pageAwareBtn.classList.toggle("active", next);
+      showToast(next ? "Page-Aware Mode ON" : "Page-Aware Mode OFF");
+      promptInput.focus();
+    });
+
     contextBadge = make("span", { class: "zac-context-pill" });
-    composerLeft.append(slashBtn, mentionBtn, modelSelectorBtn, contextBadge);
+    composerLeft.append(slashBtn, mentionBtn, pageAwareBtn, modelSelectorBtn, contextBadge);
 
     sendBtn = make("button", { class: "zac-send-btn", type: "button", title: "Send (Enter)" });
     sendBtn.append(icon("arrowUp", 14));
@@ -6664,21 +6777,133 @@
       }
       return;
     }
-    panel?.hidePopup();
+    closeCommander();
   }
 
-  function openCommander() {
-    if (!panel || !panel.isConnected) buildPanel();
-    if (panel.state === "open") {
-      panel.hidePopup();
-      return;
+  function isCommanderOpen() {
+    if (getConfig().sidebarDock) return Boolean(isSidebarOpen && sidebarHost && !sidebarHost.hidden);
+    return panel?.state === "open";
+  }
+
+  function closeCommander() {
+    if (sidebarHost && !sidebarHost.hidden) {
+      isSidebarOpen = false;
+      sidebarHost.hidden = true;
+      if (sidebarSplitter) sidebarSplitter.hidden = true;
     }
+    if (panel?.state === "open") {
+      try { panel.hidePopup(); } catch {}
+    }
+  }
+
+  function ensureSidebarHost() {
+    if (sidebarHost && sidebarHost.isConnected) return sidebarHost;
+    for (const stale of document.querySelectorAll(`#${SIDEBAR_HOST_ID}, #${SIDEBAR_SPLITTER_ID}`)) {
+      stale.remove?.();
+    }
+    const browserBox = document.getElementById("browser") || document.getElementById("tabbrowser-tabbox")?.parentNode;
+    if (!browserBox) return null;
+
+    sidebarSplitter = document.createXULElement("splitter");
+    sidebarSplitter.id = SIDEBAR_SPLITTER_ID;
+    sidebarSplitter.className = "zac-sidebar-splitter";
+    sidebarSplitter.setAttribute("resizebefore", "closest");
+    sidebarSplitter.hidden = true;
+
+    sidebarHost = document.createXULElement("vbox");
+    sidebarHost.id = SIDEBAR_HOST_ID;
+    sidebarHost.className = "zac-sidebar-host";
+    sidebarHost.hidden = true;
+    sidebarHost.style.width = `${getEffectivePanelWidth()}px`;
+
+    const tabbox = document.getElementById("tabbrowser-tabbox");
+    if (tabbox && tabbox.parentNode === browserBox) {
+      tabbox.after(sidebarSplitter, sidebarHost);
+    } else {
+      browserBox.append(sidebarSplitter, sidebarHost);
+    }
+    return sidebarHost;
+  }
+
+  function setCommanderDockMode(docked, openAfter = false) {
+    setBoolPref("sidebarDock", Boolean(docked));
+    if (!panel || !panel.isConnected) buildPanel();
+    if (!shell) return;
+
+    if (docked) {
+      const host = ensureSidebarHost();
+      if (!host) return;
+      if (panel?.state === "open") {
+        try { panel.hidePopup(); } catch {}
+      }
+      shell.classList.add("zac-docked");
+      if (shell.parentNode !== host) host.append(shell);
+      host.style.width = `${getEffectivePanelWidth()}px`;
+      if (dockBtn) dockBtn.classList.add("active");
+      if (openAfter) {
+        isSidebarOpen = true;
+        host.hidden = false;
+        if (sidebarSplitter) sidebarSplitter.hidden = false;
+        applyThemeAccent();
+        updateContextIndicator();
+        if (viewMode === "home") refreshHomeContext();
+        promptInput?.focus();
+      }
+    } else {
+      isSidebarOpen = false;
+      if (sidebarHost) sidebarHost.hidden = true;
+      if (sidebarSplitter) sidebarSplitter.hidden = true;
+      shell.classList.remove("zac-docked");
+      if (shell.parentNode !== panel) panel.append(shell);
+      if (dockBtn) dockBtn.classList.remove("active");
+      if (openAfter) openCommander(true);
+    }
+  }
+
+  function openCommander(forceOpen = false) {
+    if (!panel || !panel.isConnected) buildPanel();
+    const cfg = getConfig();
+
     if (hasUnreadDone) {
       hasUnreadDone = false;
       updateSidebarControllerIdle();
     }
 
-    const isFixed = getConfig().panelMove === "fixed";
+    if (cfg.sidebarDock) {
+      const host = ensureSidebarHost();
+      if (!host) return;
+      if (shell.parentNode !== host) {
+        shell.classList.add("zac-docked");
+        host.append(shell);
+      }
+      if (dockBtn) dockBtn.classList.add("active");
+      if (isSidebarOpen && !host.hidden && !forceOpen) {
+        closeCommander();
+        return;
+      }
+      isSidebarOpen = true;
+      host.hidden = false;
+      host.style.width = `${getEffectivePanelWidth()}px`;
+      if (sidebarSplitter) sidebarSplitter.hidden = false;
+      applyThemeAccent();
+      updateContextIndicator();
+      if (viewMode === "home") refreshHomeContext();
+      promptInput?.focus();
+      return;
+    }
+
+    if (shell.parentNode !== panel) {
+      shell.classList.remove("zac-docked");
+      panel.append(shell);
+    }
+    if (dockBtn) dockBtn.classList.remove("active");
+
+    if (panel.state === "open") {
+      if (!forceOpen) panel.hidePopup();
+      return;
+    }
+
+    const isFixed = cfg.panelMove === "fixed";
     const pos = !isFixed && panelPos.offsetX !== null && panelPos.offsetY !== null
       ? clampToBrowserWindow(window.screenX + panelPos.offsetX, window.screenY + panelPos.offsetY)
       : getCenteredPanelCoords();
@@ -6736,6 +6961,70 @@
     target.append(btn);
   }
 
+  function injectPageContextMenu() {
+    const parentMenu = document.getElementById("contentAreaContextMenu");
+    if (!parentMenu) return;
+    const existing = document.getElementById(CONTEXT_MENU_ID);
+    if (existing && existing.__zacOwner === instanceAbort) return;
+    if (existing) existing.remove?.();
+
+    const menu = document.createXULElement("menu");
+    menu.id = CONTEXT_MENU_ID;
+    menu.__zacOwner = instanceAbort;
+    menu.setAttribute("label", "Zen AI Commander");
+
+    const popup = document.createXULElement("menupopup");
+    const runCtxPrompt = (promptText, selectedText = "") => {
+      openCommander(true);
+      const cleanSel = String(selectedText || "").trim();
+      const fullPrompt = cleanSel
+        ? `${promptText}\n\n[Selected text from active page]:\n"""\n${cleanSel.slice(0, 4000)}\n"""`
+        : promptText;
+      runUserPrompt(fullPrompt);
+    };
+
+    const getSelectionFromCtx = () => {
+      try {
+        return String(
+          window.gContextMenu?.selectionInfo?.fullText ||
+          window.gContextMenu?.selectionInfo?.text ||
+          window.gContextMenu?.selectedText ||
+          ""
+        ).trim();
+      } catch {
+        return "";
+      }
+    };
+
+    const itemsSpec = [
+      { id: "zac-ctx-sum-sel", label: "Summarize selection", selectionOnly: true, run: (sel) => runCtxPrompt("Summarize this highlighted text clearly:", sel) },
+      { id: "zac-ctx-exp-sel", label: "Explain selection", selectionOnly: true, run: (sel) => runCtxPrompt("Explain this clearly in simple terms:", sel) },
+      { id: "zac-ctx-sin-sel", label: "Translate selection to Sinhala", selectionOnly: true, run: (sel) => runCtxPrompt("Translate and explain this clearly in Sinhala:", sel) },
+      { id: "zac-ctx-sum-page", label: "Summarize this page", selectionOnly: false, run: () => runCtxPrompt("Summarize the currently active tab in clear bullet points.") },
+      { id: "zac-ctx-open", label: "Open Zen AI Panel", selectionOnly: false, run: () => openCommander(true) }
+    ];
+
+    const builtItems = [];
+    for (const spec of itemsSpec) {
+      const mi = document.createXULElement("menuitem");
+      mi.id = spec.id;
+      mi.setAttribute("label", spec.label);
+      mi.addEventListener("command", () => spec.run(getSelectionFromCtx()), { signal: instanceAbort.signal });
+      popup.append(mi);
+      builtItems.push({ el: mi, selectionOnly: spec.selectionOnly });
+    }
+
+    parentMenu.addEventListener("popupshowing", () => {
+      const hasSel = Boolean(getSelectionFromCtx());
+      for (const b of builtItems) {
+        b.el.hidden = b.selectionOnly && !hasSel;
+      }
+    }, { signal: instanceAbort.signal });
+
+    menu.append(popup);
+    parentMenu.append(menu);
+  }
+
   let injectRetryTimer = null;
 
   window.__zacCleanup = () => {
@@ -6749,6 +7038,9 @@
       try { el.hidePopup?.(); } catch {}
       try { el.remove?.(); } catch {}
     }
+    for (const el of document.querySelectorAll(`#${SIDEBAR_HOST_ID}, #${SIDEBAR_SPLITTER_ID}, #${CONTEXT_MENU_ID}`)) {
+      try { el.remove?.(); } catch {}
+    }
     for (const el of document.querySelectorAll(`#${BUTTON_ID}`)) {
       try { el.remove?.(); } catch {}
     }
@@ -6756,7 +7048,10 @@
       try { el.remove?.(); } catch {}
     }
     approvedWebHosts.clear();
+    isSidebarOpen = false;
     panel = null;
+    sidebarHost = null;
+    sidebarSplitter = null;
     fabWrap = null;
   };
 
@@ -6785,7 +7080,7 @@
     }, { signal: instanceAbort.signal });
 
     gBrowser.tabContainer?.addEventListener("TabSelect", () => {
-      if (panel?.state === "open") {
+      if (isCommanderOpen()) {
         applyThemeAccent();
         updateContextIndicator();
         if (viewMode === "home") refreshHomeContext();
@@ -6793,10 +7088,12 @@
     }, { signal: instanceAbort.signal });
 
     injectToolbarButton();
+    injectPageContextMenu();
     ensureFloatingFab();
     injectRetryTimer = setTimeout(() => {
       if (!instanceAbort.signal.aborted) {
         injectToolbarButton();
+        injectPageContextMenu();
         ensureFloatingFab();
       }
     }, 1200);

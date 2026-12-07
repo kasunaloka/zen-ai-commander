@@ -2759,3 +2759,65 @@
 #zac-fab .zac-sc-brand {
   position: relative;
 }
+
+/* ---------------- Persistent Right-Side Docked AI Sidebar (Dia / Comet Mode) ---------------- */
+
+#zac-sidebar-splitter.zac-sidebar-splitter {
+  width: 4px;
+  min-width: 4px;
+  background: transparent;
+  border: none;
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+  cursor: ew-resize;
+  transition: background 0.15s ease;
+}
+
+#zac-sidebar-splitter.zac-sidebar-splitter:hover {
+  background: color-mix(in srgb, var(--zac-accent, #8b7cff) 45%, transparent);
+}
+
+#zac-sidebar-host.zac-sidebar-host {
+  min-width: 320px;
+  max-width: 680px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--zac-bg, #131315);
+}
+
+#zac-sidebar-host[hidden],
+#zac-sidebar-splitter[hidden] {
+  display: none !important;
+}
+
+.zac-shell.zac-docked {
+  width: 100% !important;
+  height: 100% !important;
+  max-height: none !important;
+  min-height: 0 !important;
+  border-radius: 0 !important;
+  border: none !important;
+  box-shadow: none !important;
+  flex: 1 1 auto;
+}
+
+.zac-shell.zac-docked .zac-drag-pill {
+  display: none;
+}
+
+.zac-icon-btn.active,
+.zac-tool-pill.zac-page-aware-btn.active {
+  color: var(--zac-accent, #8b7cff) !important;
+  border-color: color-mix(in srgb, var(--zac-accent, #8b7cff) 55%, var(--zac-border-strong, rgba(255, 255, 255, 0.14))) !important;
+  background: color-mix(in srgb, var(--zac-accent, #8b7cff) 14%, transparent) !important;
+}
+
+.zac-tool-pill.zac-page-aware-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 9px;
+  font-size: 0.85em;
+  font-weight: 500;
+}
