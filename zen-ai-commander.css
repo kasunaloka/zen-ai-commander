@@ -1775,6 +1775,182 @@
   color: var(--zac-text);
 }
 
+/* Searchable API Model Picker Dropdown */
+.zac-model-picker-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.zac-model-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: min(420px, 84vw);
+  max-height: 290px;
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  border: 1px solid var(--zac-border-strong);
+  background: var(--zac-card);
+  box-shadow:
+    inset 0 1px 0 var(--zac-rim),
+    0 20px 50px rgba(0, 0, 0, 0.72);
+  overflow: hidden;
+  z-index: 60;
+}
+
+.zac-model-dd-top {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px 8px;
+  border-bottom: 1px solid var(--zac-border);
+  background: var(--zac-card-elev);
+}
+
+#zac-panel input.zac-model-search {
+  height: 31px;
+  font-size: 0.88em;
+}
+
+.zac-model-filters {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+#zac-panel button.zac-model-filter-pill {
+  height: 23px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--zac-border);
+  background: var(--zac-card);
+  color: var(--zac-muted);
+  font-size: 0.8em;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+#zac-panel button.zac-model-filter-pill:hover {
+  color: var(--zac-text);
+  border-color: var(--zac-border-strong);
+}
+
+#zac-panel button.zac-model-filter-pill.active {
+  background: var(--zac-accent);
+  border-color: var(--zac-accent);
+  color: var(--zac-accent-fg);
+  font-weight: 600;
+}
+
+.zac-model-dd-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--zac-border-strong) transparent;
+}
+
+#zac-panel button.zac-model-dd-item {
+  flex-shrink: 0 !important;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  height: auto !important;
+  min-height: 36px;
+  padding: 7px 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--zac-text-soft);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.1s ease, border-color 0.1s ease, color 0.1s ease;
+}
+
+#zac-panel button.zac-model-dd-item:hover {
+  background: var(--zac-card-hover);
+  color: var(--zac-text);
+}
+
+#zac-panel button.zac-model-dd-item.active {
+  background: color-mix(in srgb, var(--zac-accent) 14%, var(--zac-card-hover));
+  border-color: color-mix(in srgb, var(--zac-accent) 34%, var(--zac-border));
+  color: var(--zac-text);
+}
+
+.zac-model-dd-left {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.zac-model-dd-id {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.86em;
+  font-weight: 500;
+  color: var(--zac-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.zac-model-dd-name {
+  font-size: 0.8em;
+  color: var(--zac-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.zac-model-dd-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.zac-tag-pill {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.72em;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 999px;
+  letter-spacing: 0.03em;
+}
+
+.zac-tag-free {
+  background: color-mix(in srgb, var(--zac-ok) 18%, var(--zac-card));
+  color: var(--zac-ok);
+  border: 1px solid color-mix(in srgb, var(--zac-ok) 35%, transparent);
+}
+
+.zac-tag-vision {
+  background: color-mix(in srgb, var(--zac-accent) 18%, var(--zac-card));
+  color: var(--zac-accent);
+  border: 1px solid color-mix(in srgb, var(--zac-accent) 35%, transparent);
+}
+
+.zac-model-dd-more {
+  flex-shrink: 0;
+  padding: 7px 10px;
+  text-align: center;
+  font-size: 0.8em;
+  color: var(--zac-muted);
+}
+
 .zac-conn-row {
   display: flex;
   align-items: center;

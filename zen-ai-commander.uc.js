@@ -677,6 +677,64 @@
     return [...COMMANDS, ...custom];
   }
 
+  const fetchedModelsByProvider = new Map();
+
+  function parseProviderModels(data, providerKey) {
+    const rawList = Array.isArray(data?.data) ? data.data : (Array.isArray(data?.models) ? data.models : []);
+    const seen = new Set();
+    const out = [];
+    for (const item of rawList) {
+      let id = String(item?.id || item?.name || "").trim();
+      if (!id) continue;
+      if (providerKey === "gemini" && id.startsWith("models/")) id = id.slice(7);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const name = String(item?.name || "").trim();
+      const free = id.endsWith(":free") || String(item?.pricing?.prompt ?? "") === "0";
+      const modalities = item?.architecture?.input_modalities || [];
+      const modalityStr = String(item?.architecture?.modality || "").toLowerCase();
+      const vision = (Array.isArray(modalities) && modalities.includes("image"))
+        || modalityStr.includes("image")
+        || supportsVision({ providerKey, model: id });
+      out.push({
+        id,
+        name: name && name !== id ? name : "",
+        free,
+        vision
+      });
+    }
+    return out;
+  }
+
+  function getCachedModels(providerKey) {
+    if (fetchedModelsByProvider.has(providerKey)) return fetchedModelsByProvider.get(providerKey);
+    try {
+      const raw = getStrPref(`modelsCache.${providerKey}`, "");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length) {
+          fetchedModelsByProvider.set(providerKey, parsed);
+          return parsed;
+        }
+      }
+    } catch {}
+    const presetModels = (PROVIDERS[providerKey]?.models || []).map((id) => ({
+      id,
+      name: "",
+      free: id.endsWith(":free"),
+      vision: supportsVision({ providerKey, model: id })
+    }));
+    return presetModels;
+  }
+
+  function setCachedModels(providerKey, models) {
+    if (!providerKey || !Array.isArray(models) || !models.length) return;
+    fetchedModelsByProvider.set(providerKey, models);
+    try {
+      setStrPref(`modelsCache.${providerKey}`, JSON.stringify(models.slice(0, 600)));
+    } catch {}
+  }
+
   // ---------------- DOM Helpers ----------------
 
   function make(tag, attrs = {}) {
@@ -2469,6 +2527,11 @@
   let providerSelect;
   let baseUrlInput;
   let modelInput;
+  let modelDropdown;
+  let modelSearchInput;
+  let modelFilterBar;
+  let modelDropList;
+  let modelDropFilter = "all"; // "all" | "free" | "vision"
   let apiKeyInput;
   let keyToggleBtn;
   let testConnBtn;
@@ -3945,9 +4008,104 @@
       testConnStatus.textContent = "";
       testConnStatus.dataset.state = "";
     }
+    closeModelDropdown();
     updateModelSelectorUI();
     applyThemeAccent();
     renderCustomCommandsSettings();
+  }
+
+  function closeModelDropdown() {
+    if (modelDropdown) modelDropdown.style.display = "none";
+  }
+
+  function renderModelDropdown(queryOverride = null) {
+    if (!modelDropdown || !modelDropList || !modelFilterBar) return;
+    const prov = providerSelect?.value || "deepseek";
+    const allModels = getCachedModels(prov);
+    const q = String(queryOverride !== null ? queryOverride : (modelSearchInput?.value || "")).trim().toLowerCase();
+    const freeCount = allModels.filter((m) => m.free).length;
+    const visionCount = allModels.filter((m) => m.vision).length;
+
+    if (modelDropFilter === "free" && !freeCount) modelDropFilter = "all";
+    if (modelDropFilter === "vision" && !visionCount) modelDropFilter = "all";
+
+    modelFilterBar.replaceChildren();
+    const filters = [
+      { key: "all", label: `All (${allModels.length})` },
+      ...(freeCount ? [{ key: "free", label: `Free (${freeCount})` }] : []),
+      ...(visionCount ? [{ key: "vision", label: `Vision (${visionCount})` }] : [])
+    ];
+    for (const f of filters) {
+      const pill = make("button", {
+        class: `zac-model-filter-pill${modelDropFilter === f.key ? " active" : ""}`,
+        type: "button",
+        text: f.label
+      });
+      pill.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        modelDropFilter = f.key;
+        renderModelDropdown();
+      });
+      modelFilterBar.append(pill);
+    }
+
+    const filtered = allModels.filter((m) => {
+      if (modelDropFilter === "free" && !m.free) return false;
+      if (modelDropFilter === "vision" && !m.vision) return false;
+      if (!q) return true;
+      return m.id.toLowerCase().includes(q) || (m.name || "").toLowerCase().includes(q);
+    });
+
+    modelDropList.replaceChildren();
+    if (!filtered.length) {
+      modelDropList.append(make("div", {
+        class: "zac-pop-empty",
+        text: allModels.length ? "No matching models" : "Click Test Connection to fetch models from API"
+      }));
+      return;
+    }
+
+    const currentId = (modelInput?.value || "").trim();
+    const maxShow = 80;
+    for (const m of filtered.slice(0, maxShow)) {
+      const row = make("button", {
+        class: `zac-model-dd-item${m.id === currentId ? " active" : ""}`,
+        type: "button"
+      });
+      const left = make("div", { class: "zac-model-dd-left" });
+      left.append(make("span", { class: "zac-model-dd-id", text: m.id }));
+      if (m.name) left.append(make("span", { class: "zac-model-dd-name", text: m.name }));
+
+      const right = make("div", { class: "zac-model-dd-tags" });
+      if (m.free) right.append(make("span", { class: "zac-tag-pill zac-tag-free", text: "FREE" }));
+      if (m.vision) right.append(make("span", { class: "zac-tag-pill zac-tag-vision", text: "VISION" }));
+      if (m.id === currentId) right.append(icon("check", 12, "zac-pop-check"));
+
+      row.append(left, right);
+      row.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        modelInput.value = m.id;
+        closeModelDropdown();
+      });
+      modelDropList.append(row);
+    }
+
+    if (filtered.length > maxShow) {
+      modelDropList.append(make("div", {
+        class: "zac-model-dd-more",
+        text: `Showing ${maxShow} of ${filtered.length} models — type above to filter`
+      }));
+    }
+  }
+
+  function openModelDropdown(initialQuery = "") {
+    if (!modelDropdown) return;
+    modelDropdown.style.display = "flex";
+    if (modelSearchInput) {
+      modelSearchInput.value = initialQuery;
+      setTimeout(() => modelSearchInput.focus(), 0);
+    }
+    renderModelDropdown(initialQuery);
   }
 
   function renderCustomCommandsSettings() {
@@ -4007,7 +4165,12 @@
         let countText = "";
         try {
           const data = await res.json();
-          if (Array.isArray(data?.data)) countText = ` · ${data.data.length} models`;
+          const parsed = parseProviderModels(data, prov);
+          if (parsed.length) {
+            setCachedModels(prov, parsed);
+            countText = ` · ${parsed.length} models loaded`;
+            if (modelDropdown?.style.display === "flex") renderModelDropdown();
+          }
         } catch {}
         testConnStatus.textContent = `Connected${countText}`;
         testConnStatus.dataset.state = "ok";
@@ -4235,10 +4398,53 @@
         testConnStatus.textContent = "";
         testConnStatus.dataset.state = "";
       }
+      modelDropFilter = "all";
+      closeModelDropdown();
     });
 
     baseUrlInput = make("input", { class: "zac-input", type: "text", placeholder: "https://api.deepseek.com/v1" });
-    modelInput = make("input", { class: "zac-input", type: "text", placeholder: "deepseek-chat" });
+
+    const modelPickerWrap = make("div", { class: "zac-model-picker-wrap" });
+    const modelInputRow = make("div", { class: "zac-key-wrap" });
+    modelInput = make("input", { class: "zac-input zac-key-input", type: "text", placeholder: "deepseek-chat (click ⌄ to browse)" });
+    const modelDropBtn = make("button", { class: "zac-key-toggle", type: "button", title: "Browse & search API models" });
+    modelDropBtn.append(icon("chevronDown", 13));
+    modelDropBtn.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      if (modelDropdown.style.display === "flex") closeModelDropdown();
+      else openModelDropdown("");
+    });
+    modelInput.addEventListener("focus", () => {
+      if (getCachedModels(providerSelect.value).length > 0 && modelDropdown.style.display !== "flex") {
+        modelDropdown.style.display = "flex";
+        renderModelDropdown("");
+      }
+    });
+    modelInput.addEventListener("input", () => {
+      if (modelDropdown.style.display !== "flex") modelDropdown.style.display = "flex";
+      if (modelSearchInput) modelSearchInput.value = modelInput.value;
+      renderModelDropdown(modelInput.value);
+    });
+    modelInputRow.append(modelInput, modelDropBtn);
+
+    modelDropdown = make("div", { class: "zac-model-dropdown" });
+    modelDropdown.style.display = "none";
+    const ddTop = make("div", { class: "zac-model-dd-top" });
+    modelSearchInput = make("input", { class: "zac-input zac-model-search", type: "text", placeholder: "Search models (e.g. free, gemini, qwen, gpt)…" });
+    modelSearchInput.addEventListener("input", () => renderModelDropdown(modelSearchInput.value));
+    modelSearchInput.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        closeModelDropdown();
+        modelInput.focus();
+      }
+    });
+    modelFilterBar = make("div", { class: "zac-model-filters" });
+    ddTop.append(modelSearchInput, modelFilterBar);
+    modelDropList = make("div", { class: "zac-model-dd-list" });
+    modelDropdown.append(ddTop, modelDropList);
+    modelPickerWrap.append(modelInputRow, modelDropdown);
 
     const keyWrap = make("div", { class: "zac-key-wrap" });
     apiKeyInput = make("input", { class: "zac-input zac-key-input", type: "password", placeholder: "Stored locally per provider" });
@@ -4257,7 +4463,7 @@
     const grid = make("div", { class: "zac-settings-grid" });
     grid.append(
       makeField("Provider", providerSelect),
-      makeField("Model", modelInput),
+      makeField("Model", modelPickerWrap),
       makeField("Base URL", baseUrlInput, true),
       makeField("API Key (per provider, local pref)", keyWrap, true),
       makeField("Global Shortcut", shortcutInput),
@@ -4700,6 +4906,9 @@
     shell.addEventListener("click", (e) => {
       if (menuMode && !commandMenu.contains(e.target) && !modelSelectorBtn.contains(e.target)) {
         closeMenu();
+      }
+      if (modelDropdown?.style.display === "flex" && !modelPickerWrap.contains(e.target)) {
+        closeModelDropdown();
       }
     });
 
