@@ -2821,3 +2821,50 @@
   font-size: 0.85em;
   font-weight: 500;
 }
+
+/* ---------------- Settings: Action Audit Log ---------------- */
+
+#zac-panel .zac-audit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 150px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+#zac-panel .zac-audit-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.82em;
+  padding: 4px 8px;
+  border-radius: 7px;
+  background: var(--zac-card);
+  border: 1px solid var(--zac-border);
+}
+
+#zac-panel .zac-audit-time {
+  color: var(--zac-muted-2);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+#zac-panel .zac-audit-host {
+  color: var(--zac-accent);
+  font-weight: 500;
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+#zac-panel .zac-audit-msg {
+  color: var(--zac-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1;
+}

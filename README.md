@@ -58,3 +58,15 @@ A monochrome obsidian, keyboard-first agentic AI command bar for **Zen Browser**
 | `extensions.zenaicommander.threadsJson` | `[]` | Saved recent chat threads persisted locally in your profile |
 | `extensions.zenaicommander.sidebarDock` | `false` | Dock Zen AI Commander as a persistent right-side split sidebar (Dia/Comet mode) |
 | `extensions.zenaicommander.pageAware` | `true` | Automatically include active tab context in chat prompts |
+| `extensions.zenaicommander.auditLog` | `[]` | Timestamped audit log of recent AI website/tab actions (last 80 entries) |
+
+## Development & Tests
+
+- Page agent source lives in `src/page-agent.js`. After editing it, sync into `zen-ai-commander.uc.js` with:
+  ```bash
+  node scripts/sync-frame-agent.js
+  ```
+- Run the automated verification suite:
+  ```bash
+  node tests/run-tests.js
+  ```

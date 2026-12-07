@@ -26,7 +26,7 @@
   const ZTGC_PREF = "extensions.zentabgroupcolors.map";
   const MAX_TOOL_ROUNDS = 15;
   const MAX_WEB_TOOL_ROUNDS = 40;
-  const RISKY_CLICK_RE = /\b(delete|remove|pay|purchase|checkout|buy now|place order|confirm order|send email|publish|transfer|withdraw)\b/i;
+  const RISKY_CLICK_RE = /\b(delete|remove|erase|uninstall|deactivate|close account|unsubscribe|format|reset|pay|purchase|checkout|buy now|place order|confirm order|submit payment|send money|wire|send email|publish|transfer|withdraw)\b/i;
 
   const ACCENT_PRESETS = [
     { hex: "#F2F2F2", name: "Mono White" },
@@ -140,6 +140,7 @@
     split_tabs: "columns",
     manage_workspaces: "layers",
     web_search: "globe",
+    update_plan: "list",
     search_history: "history",
     search_bookmarks: "bookmark",
     find_in_page: "search",
@@ -169,7 +170,8 @@
     "8. A [Note] at the start of a user message describes actions the user undid manually; trust the fresh browser context over earlier tool results.",
     "9. For Website Control tasks (clicking buttons, filling forms, dropdowns, hovering menus, creating YouTube playlists, searching inside a site), ALWAYS call inspect_page first to get [eN] element refs, then use page_action or batch_page_actions (preferred for multi-step sequences like type -> press_key -> wait_for to save turns). Supported actions: click, click_at(x,y), hover, type(clear/append), select_option, check, press_key, scroll, wait, wait_for, navigate, back, forward, reload. Use extract_page_data for tables, links, headings, images, or highlighted selection text, or find_in_page to locate exact text inside a tab. Never invent eN refs.",
     "10. If capture_tab is available (vision-capable model), use it when DOM labels are unclear, icon-only, or canvas-based. By default capture_tab overlays numbered e1, e2... Set-of-Mark badges on visible elements so you can read the badge and click its ref directly.",
-    "11. Use manage_workspaces to list/switch Zen workspaces or move tabs between workspaces. Use web_search for live online searches (engine: 'web' or 'wikipedia') and set openTop: true or call open_tabs + read_tab_content when asked to open a topic website and summarize it. Use search_history, search_bookmarks, and list_downloads for browser memory tasks. Use export_or_copy when the user asks to copy results to the clipboard or save as a Markdown/CSV/JSON file."
+    "11. For long multi-step tasks (3+ actions, e.g. creating playlists, filling multi-page forms, researching multiple sites), call update_plan first with your step checklist and update step statuses as you finish them. After page_action, inspect the returned verified.changed flag: if changed is false, retry with an alternative ref, click_at(x,y), or capture_tab.",
+    "12. Use manage_workspaces to list/switch Zen workspaces or move tabs between workspaces. Use web_search for live online searches (engine: 'web' or 'wikipedia') and set openTop: true or call open_tabs + read_tab_content when asked to open a topic website and summarize it. Use search_history, search_bookmarks, and list_downloads for browser memory tasks. Use export_or_copy when the user asks to copy results to the clipboard or save as a Markdown/CSV/JSON file."
   ].join("\n");
 
   const TOOLS_SCHEMA = [
@@ -413,6 +415,31 @@
             limit: { type: "integer", minimum: 1, maximum: 10 }
           },
           required: ["query"]
+        }
+      }
+    },
+    {
+      type: "function",
+      function: {
+        name: "update_plan",
+        description: "Create or update a step-by-step checklist for long multi-step tasks so progress stays pinned across turns.",
+        parameters: {
+          type: "object",
+          properties: {
+            goal: { type: "string", description: "Overall task goal." },
+            steps: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  text: { type: "string" },
+                  status: { type: "string", enum: ["pending", "in_progress", "done", "failed"] }
+                },
+                required: ["text", "status"]
+              }
+            }
+          },
+          required: ["goal", "steps"]
         }
       }
     }
@@ -886,6 +913,36 @@
 
   function deleteSavedThread(threadId) {
     saveSavedThreads(getSavedThreads().filter((t) => t.id !== threadId));
+  }
+
+  const MAX_AUDIT_ENTRIES = 80;
+
+  function getAuditLog() {
+    try {
+      const raw = getStrPref("auditLog", "[]");
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function appendAuditLog({ tool, summary, host, status }) {
+    try {
+      const list = getAuditLog();
+      list.unshift({
+        ts: Date.now(),
+        tool: String(tool || ""),
+        host: String(host || ""),
+        summary: String(summary || "").slice(0, 100),
+        status: String(status || "done")
+      });
+      setStrPref("auditLog", JSON.stringify(list.slice(0, MAX_AUDIT_ENTRIES)));
+    } catch {}
+  }
+
+  function clearAuditLog() {
+    setStrPref("auditLog", "[]");
   }
 
   function supportsVision(cfg) {
@@ -1516,7 +1573,7 @@
   // ---------------- Website Control / Page Agent Bridge ----------------
 
   const FRAME_PAGE_AGENT_SOURCE = `
-    (function() {
+(function() {
       const req = __REQ_JSON__;
       const send = (payload) => sendAsyncMessage("ZAC:PageAgentResult", Object.assign({ reqId: req.reqId }, payload));
       try {
@@ -1913,7 +1970,14 @@
             somLayer.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483646;";
           }
 
+          const makeFingerprint = (el, tag, role, label, x, y) => {
+            const normLbl = String(label || "").toLowerCase().replace(/\\s+/g, " ").trim().slice(0, 48);
+            const normRole = String(role || "").toLowerCase().trim();
+            return tag + "|" + normRole + "|" + normLbl + "|" + Math.round((x || 0) / 80) + "x" + Math.round((y || 0) / 80);
+          };
+
           const items = [];
+          const fpMap = {};
           let idx = 1;
           for (const entry of ordered) {
             const el = entry.el;
@@ -1929,21 +1993,27 @@
             if (q && !(label + " " + placeholder + " " + tag + " " + val).toLowerCase().includes(q)) continue;
 
             const r = el.getBoundingClientRect();
+            const cx = Math.round(r.left + r.width / 2);
+            const cy = Math.round(r.top + r.height / 2);
             const ref = "e" + idx++;
+            const role = el.getAttribute("role") || "";
+            const fp = makeFingerprint(el, tag, role, label || placeholder, cx, cy);
             el.setAttribute("data-zac-ref", ref);
+            fpMap[ref] = fp;
             const item = {
               ref,
+              fp,
               tag,
               type: type || undefined,
-              role: el.getAttribute("role") || undefined,
+              role: role || undefined,
               label,
               placeholder: placeholder || undefined,
               value: val || undefined,
               checked: el.checked === true || el.getAttribute("aria-checked") === "true" ? true : undefined,
               inDialog: entry.inDialog || undefined,
               inViewport: entry.inVp,
-              x: Math.round(r.left + r.width / 2),
-              y: Math.round(r.top + r.height / 2)
+              x: cx,
+              y: cy
             };
             if (tag === "select" && el.options) {
               item.options = Array.from(el.options).slice(0, 20).map((o) => ({
@@ -1973,6 +2043,7 @@
             if (items.length >= maxEl) break;
           }
 
+          try { win.__zacRefFp = fpMap; } catch {}
           if (somLayer && doc.body) doc.body.appendChild(somLayer);
 
           send({
@@ -2078,18 +2149,100 @@
             return;
           }
 
+          const capturePageState = () => {
+            let dialogCount = 0;
+            try { dialogCount = Array.from(doc.querySelectorAll(DIALOG_SEL)).filter(isVisible).length; } catch {}
+            const bodyLen = ((doc.body && (doc.body.innerText || doc.body.textContent)) || "").length;
+            return {
+              url: String(win.location && win.location.href || ""),
+              dialogCount,
+              bodyLen,
+              activeTag: (doc.activeElement && doc.activeElement.tagName) || ""
+            };
+          };
+
+          const diffPageState = (before, after, extraChanged = false) => {
+            const urlChanged = before.url !== after.url;
+            const dialogChanged = before.dialogCount !== after.dialogCount;
+            const textChanged = Math.abs(after.bodyLen - before.bodyLen) >= 8;
+            const focusChanged = before.activeTag !== after.activeTag;
+            return {
+              changed: Boolean(extraChanged || urlChanged || dialogChanged || textChanged || focusChanged),
+              urlChanged,
+              dialogChanged,
+              textChanged
+            };
+          };
+
+          const waitDomIdle = (done, quietMs = 160, maxMs = 900) => {
+            if (req.skipIdleWait || typeof win.MutationObserver !== "function" || !doc.documentElement) {
+              done();
+              return;
+            }
+            let finished = false;
+            let quietTimer = null;
+            let maxTimer = null;
+            let obs = null;
+            const finish = () => {
+              if (finished) return;
+              finished = true;
+              if (quietTimer) win.clearTimeout(quietTimer);
+              if (maxTimer) win.clearTimeout(maxTimer);
+              if (obs) { try { obs.disconnect(); } catch {} }
+              done();
+            };
+            try {
+              obs = new win.MutationObserver(() => {
+                if (quietTimer) win.clearTimeout(quietTimer);
+                quietTimer = win.setTimeout(finish, quietMs);
+              });
+              obs.observe(doc.documentElement, { childList: true, subtree: true, attributes: true });
+              quietTimer = win.setTimeout(finish, quietMs);
+              maxTimer = win.setTimeout(finish, maxMs);
+            } catch {
+              finish();
+            }
+          };
+
+          const resolveTargetWithFp = (ref, fpHint) => {
+            if (!ref) return { el: doc.activeElement, recovered: false };
+            const direct = findByRef(doc, ref);
+            if (direct) return { el: direct, recovered: false };
+            const wantFp = fpHint || (win.__zacRefFp && win.__zacRefFp[ref]) || "";
+            if (!wantFp) return { el: null, recovered: false };
+            const parts = String(wantFp).split("|");
+            const wantTag = parts[0] || "";
+            const wantRole = parts[1] || "";
+            const wantLbl = parts[2] || "";
+            const candidates = [];
+            collectElements(doc, candidates, new Set());
+            for (const c of candidates) {
+              const cTag = (c.tagName || "").toLowerCase();
+              if (wantTag && cTag !== wantTag) continue;
+              const cRole = String(c.getAttribute("role") || "").toLowerCase();
+              if (wantRole && cRole !== wantRole) continue;
+              const cLbl = getLabel(c).toLowerCase().replace(/\\s+/g, " ").trim().slice(0, 48);
+              if (wantLbl && cLbl === wantLbl) {
+                c.setAttribute("data-zac-ref", ref);
+                return { el: c, recovered: true };
+              }
+            }
+            return { el: null, recovered: false };
+          };
+
           if (action === "click_at") {
             const x = Number(req.x);
             const y = Number(req.y);
             if (!Number.isFinite(x) || !Number.isFinite(y)) {
-              send({ ok: false, error: "click_at requires numeric x and y viewport coordinates." });
+              send({ ok: false, code: "INVALID_ARGS", error: "click_at requires numeric x and y viewport coordinates." });
               return;
             }
             const ptEl = deepElementFromPoint(x, y);
             if (!ptEl) {
-              send({ ok: false, error: "No element found at (" + x + ", " + y + ")." });
+              send({ ok: false, code: "ELEMENT_NOT_FOUND", error: "No element found at (" + x + ", " + y + ")." });
               return;
             }
+            const before = capturePageState();
             const lbl = getLabel(ptEl);
             flashEl(ptEl, req.accent, "Clicking (" + Math.round(x) + "," + Math.round(y) + ")");
             const evOpts = { bubbles: true, cancelable: true, view: win, clientX: x, clientY: y };
@@ -2098,13 +2251,17 @@
             try { ptEl.dispatchEvent(new win.PointerEvent("pointerup", evOpts)); } catch {}
             try { ptEl.dispatchEvent(new win.MouseEvent("mouseup", evOpts)); } catch {}
             if (typeof ptEl.click === "function") ptEl.click();
-            send({ ok: true, action: "click_at", x: Math.round(x), y: Math.round(y), label: lbl, tag: (ptEl.tagName || "").toLowerCase() });
+            waitDomIdle(() => {
+              const verified = diffPageState(before, capturePageState());
+              send({ ok: true, action: "click_at", x: Math.round(x), y: Math.round(y), label: lbl, tag: (ptEl.tagName || "").toLowerCase(), verified });
+            });
             return;
           }
 
-          const target = req.ref ? findByRef(doc, req.ref) : doc.activeElement;
+          const resolved = resolveTargetWithFp(req.ref, req.fp);
+          const target = resolved.el;
           if (!target && action !== "press_key") {
-            send({ ok: false, error: "Element ref '" + req.ref + "' not found. Call inspect_page to get fresh refs." });
+            send({ ok: false, code: "ELEMENT_NOT_FOUND", error: "Element ref '" + req.ref + "' not found. Call inspect_page to get fresh refs." });
             return;
           }
 
@@ -2166,6 +2323,7 @@
           }
 
           if (action === "click") {
+            const before = capturePageState();
             target.scrollIntoView({ block: "center", inline: "nearest" });
             const lbl = getLabel(target);
             flashEl(target, req.accent, "Clicking " + (lbl || req.ref || "element"));
@@ -2175,7 +2333,11 @@
             try { target.dispatchEvent(new win.PointerEvent("pointerup", evOpts)); } catch {}
             try { target.dispatchEvent(new win.MouseEvent("mouseup", evOpts)); } catch {}
             target.click();
-            send({ ok: true, action: "click", ref: req.ref, label: lbl });
+            waitDomIdle(() => {
+              const verified = diffPageState(before, capturePageState());
+              if (resolved.recovered) verified.recoveredByFingerprint = true;
+              send({ ok: true, action: "click", ref: req.ref, label: lbl, verified });
+            });
             return;
           }
 
@@ -2183,9 +2345,10 @@
             const typeAttr = (target.getAttribute && (target.getAttribute("type") || "").toLowerCase()) || "";
             const acAttr = (target.getAttribute && (target.getAttribute("autocomplete") || "").toLowerCase()) || "";
             if (typeAttr === "password" || acAttr.includes("cc-") || acAttr.includes("password")) {
-              send({ ok: false, error: "Blocked: typing into password or payment fields is not allowed." });
+              send({ ok: false, code: "SENSITIVE_FIELD_BLOCKED", error: "Blocked: typing into password or payment fields is not allowed." });
               return;
             }
+            const before = capturePageState();
             target.scrollIntoView({ block: "center", inline: "nearest" });
             const lbl = getLabel(target);
             flashEl(target, req.accent, "Typing into " + (lbl || req.ref || "field"));
@@ -2211,24 +2374,34 @@
                 try { target.form.requestSubmit(); } catch {}
               }
             }
-            send({ ok: true, action: "type", ref: req.ref, label: lbl, length: nextVal.length });
+            waitDomIdle(() => {
+              const curVal = target.isContentEditable ? String(target.textContent || "") : String(target.value || "");
+              const verified = diffPageState(before, capturePageState(), curVal !== prevVal);
+              verified.valueChanged = curVal !== prevVal;
+              if (resolved.recovered) verified.recoveredByFingerprint = true;
+              send({ ok: true, action: "type", ref: req.ref, label: lbl, length: nextVal.length, verified });
+            });
             return;
           }
 
           if (action === "press_key") {
+            const before = capturePageState();
             const k = String(req.key || "Enter");
             const el = target || doc.activeElement || doc.body;
             flashEl(el, req.accent, "Pressing " + k);
             el.dispatchEvent(new win.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
             el.dispatchEvent(new win.KeyboardEvent("keyup", { key: k, bubbles: true }));
-            send({ ok: true, action: "press_key", key: k });
+            waitDomIdle(() => {
+              const verified = diffPageState(before, capturePageState());
+              send({ ok: true, action: "press_key", key: k, verified });
+            });
             return;
           }
 
-          send({ ok: false, error: "Unsupported page action: " + action });
+          send({ ok: false, code: "UNSUPPORTED_ACTION", error: "Unsupported page action: " + action });
         }
       } catch (err) {
-        send({ ok: false, error: String(err) });
+        send({ ok: false, code: "INTERNAL_ERROR", error: String(err) });
       }
     })();
   `;
@@ -2536,6 +2709,7 @@
       case "export_or_copy": return args.mode === "save" ? `Saving ${args.filename || "file"}…` : "Copying to clipboard…";
       case "list_downloads": return "Checking browser downloads…";
       case "web_search": return `Searching ${args.engine === "wikipedia" ? "Wikipedia" : "the web"} for "${args.query || ""}"…`;
+      case "update_plan": return `Updating plan (${Array.isArray(args.steps) ? args.steps.filter((s) => s.status === "done").length : 0}/${Array.isArray(args.steps) ? args.steps.length : 0} done)…`;
       case "read_tab_content": return "Reading page content…";
       case "read_folder_content": return `Reading folder "${args.folderName || "active"}"…`;
       case "inspect_page": return "Inspecting webpage elements…";
@@ -2563,6 +2737,35 @@
       }
       default: return `Running ${name}…`;
     }
+  }
+
+  function formatCompactDom(elements) {
+    if (!Array.isArray(elements) || !elements.length) return "(no visible interactive elements)";
+    return elements.map((el) => {
+      const kind = el.role || (el.type ? `${el.tag}[${el.type}]` : el.tag) || "el";
+      const lbl = (el.label || el.placeholder || "").replace(/"/g, "'").slice(0, 60);
+      const parts = [`[${el.ref}]`, kind];
+      if (lbl) parts.push(`"${lbl}"`);
+      if (el.value) parts.push(`val="${String(el.value).replace(/"/g, "'").slice(0, 32)}"`);
+      if (el.checked) parts.push("[checked]");
+      if (el.inDialog) parts.push("[dialog]");
+      if (Array.isArray(el.options) && el.options.length) {
+        parts.push(`opts=[${el.options.slice(0, 8).map((o) => o.label || o.value).join("|")}]`);
+      }
+      if (Number.isFinite(el.x) && Number.isFinite(el.y)) parts.push(`(${el.x},${el.y})`);
+      return parts.join(" ");
+    }).join("\n");
+  }
+
+  let activeAgentPlan = null;
+
+  function formatPinnedPlan(plan) {
+    if (!plan || !Array.isArray(plan.steps) || !plan.steps.length) return "";
+    const lines = plan.steps.map((s, i) => {
+      const mark = s.status === "done" ? "[x]" : s.status === "in_progress" ? "[>]" : s.status === "failed" ? "[!]" : "[ ]";
+      return `${i + 1}. ${mark} ${s.text}`;
+    });
+    return `[Active Agent Plan]\nGoal: ${plan.goal}\n${lines.join("\n")}`;
   }
 
   async function executeTool(name, args = {}, { requestConfirm, addSource }) {
@@ -2935,16 +3138,16 @@
 
     if (name === "inspect_page") {
       if (!config.webControl) {
-        return { summary: "Website Control is disabled in Settings", status: "error", payload: { ok: false, error: "Enable Website Control in Settings to inspect or interact with pages." } };
+        return { summary: "Website Control is disabled in Settings", status: "error", payload: { ok: false, code: "WEB_CONTROL_DISABLED", error: "Enable Website Control in Settings to inspect or interact with pages." } };
       }
       const tab = Number.isInteger(args.tabIndex) ? tabs[args.tabIndex] : gBrowser.selectedTab;
-      if (!tab) return { summary: "Tab not found", status: "error", payload: { ok: false, error: "Tab index not found." } };
+      if (!tab) return { summary: "Tab not found", status: "error", payload: { ok: false, code: "TAB_NOT_FOUND", error: "Tab index not found." } };
       const perm = await ensureWebControlPermission(tab, "Inspect interactive elements on this page", requestConfirm);
       if (!perm.ok) {
         return {
           summary: perm.cancelled ? "Permission denied" : "Blocked page",
           status: perm.cancelled ? "cancelled" : "error",
-          payload: perm
+          payload: { ...perm, code: perm.cancelled ? "PERMISSION_DENIED" : "HOST_BLOCKED" }
         };
       }
       if (panel?.state === "open") minimizeToFab("Inspecting page…");
@@ -2958,10 +3161,20 @@
       });
       if (!res.ok) return { summary: "Could not inspect page", status: "error", payload: res };
       lastPageRefMap = new Map((res.elements || []).map((el) => [el.ref, el]));
+      const compactPayload = {
+        ok: true,
+        title: res.title,
+        url: res.url,
+        hasDialog: res.hasDialog,
+        scroll: res.scroll,
+        count: res.count,
+        viewportText: res.viewportText,
+        elementsCompact: formatCompactDom(res.elements)
+      };
       return {
         summary: `Inspected "${(res.title || "page").slice(0, 30)}" (${res.count} elements${res.hasDialog ? " · modal open" : ""})`,
         status: "done",
-        payload: res
+        payload: compactPayload
       };
     }
 
@@ -3088,6 +3301,7 @@
         mode: "act",
         action,
         ref: args.ref,
+        fp: known?.fp,
         text: args.text,
         value: args.value,
         checked: args.checked,
@@ -3103,7 +3317,7 @@
       if (!res.ok) return { summary: res.error || `Page ${action} failed`, status: "error", payload: res };
 
       // Auto-inspect after action so AI immediately sees updated viewport, scroll %, and modals
-      await new Promise((r) => setTimeout(r, action === "scroll" ? 380 : 280));
+      await new Promise((r) => setTimeout(r, action === "scroll" ? 300 : 120));
       const snap = await runPageAgent(tab, { mode: "inspect", maxElements: 60 });
       if (snap?.ok) {
         lastPageRefMap = new Map((snap.elements || []).map((el) => [el.ref, el]));
@@ -3113,7 +3327,7 @@
           hasDialog: snap.hasDialog,
           scroll: snap.scroll,
           viewportText: snap.viewportText,
-          elements: snap.elements
+          elementsCompact: formatCompactDom(snap.elements)
         };
       }
 
@@ -3198,6 +3412,7 @@
           mode: "act",
           action: act,
           ref: st.ref,
+          fp: lastPageRefMap.get(st.ref)?.fp,
           text: st.text,
           value: st.value,
           checked: st.checked,
@@ -3236,7 +3451,7 @@
             hasDialog: snap.hasDialog,
             scroll: snap.scroll,
             viewportText: snap.viewportText,
-            elements: snap.elements
+            elementsCompact: formatCompactDom(snap.elements)
           } : undefined
         }
       };
@@ -3650,10 +3865,45 @@
       };
     }
 
-    return { summary: `Unknown tool: ${name}`, status: "error", payload: { ok: false, error: `Unknown tool: ${name}` } };
+    if (name === "update_plan") {
+      const goal = String(args.goal || "").trim() || lastUserPrompt || "Browser task";
+      const steps = Array.isArray(args.steps)
+        ? args.steps.slice(0, 12).map((s) => ({
+            text: String(s?.text || "").trim().slice(0, 120),
+            status: ["pending", "in_progress", "done", "failed"].includes(s?.status) ? s.status : "pending"
+          })).filter((s) => s.text)
+        : [];
+      activeAgentPlan = { goal, steps };
+      const doneCount = steps.filter((s) => s.status === "done").length;
+      const curStep = steps.find((s) => s.status === "in_progress") || steps.find((s) => s.status === "pending");
+      if (curStep) setFabStatus(`Plan ${doneCount}/${steps.length} · ${curStep.text.slice(0, 32)}`);
+      return {
+        summary: `Plan updated (${doneCount}/${steps.length} done)`,
+        status: "done",
+        payload: { ok: true, plan: activeAgentPlan }
+      };
+    }
+
+    return { summary: `Unknown tool: ${name}`, status: "error", payload: { ok: false, code: "UNKNOWN_TOOL", error: `Unknown tool: ${name}` } };
   }
 
   // ---------------- Streaming OpenAI-Compatible API Client ----------------
+
+  function selectActiveTools(config, messages = []) {
+    if (!config.webControl) return TOOLS_SCHEMA;
+    // If a web tool was already used in this turn, keep full web toolset
+    const usedWeb = messages.some((m) =>
+      m.role === "assistant" && Array.isArray(m.tool_calls) &&
+      m.tool_calls.some((tc) => WEB_TOOLS_SCHEMA.some((w) => w.function.name === tc.function?.name))
+    );
+    const lastUser = [...messages].reverse().find((m) => m.role === "user" && typeof m.content === "string")?.content || "";
+    const tabOnlyPrompt = /^\s*(summarize|group my ungrouped|find and close duplicate|give me a short overview|list my open tabs)/i.test(lastUser)
+      && !/(click|type|fill|scroll|playlist|button|form|agent|website|youtube|music|select|hover|screenshot)/i.test(lastUser);
+    if (!usedWeb && tabOnlyPrompt) {
+      return TOOLS_SCHEMA;
+    }
+    return [...TOOLS_SCHEMA, ...WEB_TOOLS_SCHEMA, ...(supportsVision(config) ? VISION_TOOLS_SCHEMA : [])];
+  }
 
   async function streamChatCompletion(messages, config, signal, callbacks = {}) {
     if (!config.baseUrl) {
@@ -3671,9 +3921,7 @@
       headers["X-Title"] = "Zen AI Commander";
     }
 
-    const activeTools = config.webControl
-      ? [...TOOLS_SCHEMA, ...WEB_TOOLS_SCHEMA, ...(supportsVision(config) ? VISION_TOOLS_SCHEMA : [])]
-      : TOOLS_SCHEMA;
+    const activeTools = selectActiveTools(config, messages);
     const body = {
       model: config.model,
       messages,
@@ -3880,6 +4128,7 @@
   let customCmdsList;
   let approvedSitesList;
   let blockedSitesList;
+  let auditLogList;
   let fabWrap;
   let fabBtn;
   let fabStatusWrap;
@@ -5379,6 +5628,7 @@
     closeMenu();
     conversation = [];
     activeThreadId = null;
+    activeAgentPlan = null;
     hasUnreadDone = false;
     attachedContexts = [];
     pendingUndoNotes = [];
@@ -5438,7 +5688,7 @@
     const keepTools = new Set(toolIndices.slice(-4));
     const keepShots = new Set(shotIndices.slice(-1));
 
-    return workingMessages.map((m, idx) => {
+    const pruned = workingMessages.map((m, idx) => {
       if (m.role === "tool" && !keepTools.has(idx) && String(m.content || "").length > 360) {
         let summaryObj = { ok: true, note: "Older page state omitted to save context." };
         try {
@@ -5459,6 +5709,12 @@
       }
       return m;
     });
+
+    const planText = formatPinnedPlan(activeAgentPlan);
+    if (planText) {
+      pruned.splice(Math.min(2, pruned.length), 0, { role: "system", content: planText });
+    }
+    return pruned;
   }
 
   async function runUserPrompt(text, opts = {}) {
@@ -5616,6 +5872,15 @@
 
           toolUi.complete(result.status, result.summary, result.payload, result.undo);
           setFabStatus(`Step ${round + 1}/${maxRounds} · ${result.summary}`);
+          if (fnName === "page_action" || fnName === "batch_page_actions" || fnName === "close_tabs" || fnName === "export_or_copy") {
+            const activeUrl = gBrowser.selectedTab?.linkedBrowser?.currentURI?.spec || "";
+            appendAuditLog({
+              tool: fnName,
+              host: safeHostname(activeUrl),
+              summary: result.summary,
+              status: result.status
+            });
+          }
           applyThemeAccent();
 
           workingMessages.push({
@@ -5863,6 +6128,24 @@
           });
           chip.append(rm);
           blockedSitesList.append(chip);
+        }
+      }
+    }
+    if (auditLogList) {
+      auditLogList.replaceChildren();
+      const entries = getAuditLog().slice(0, 12);
+      if (!entries.length) {
+        auditLogList.append(make("div", { class: "zac-custom-empty", text: "No browser control actions logged yet." }));
+      } else {
+        for (const e of entries) {
+          const row = make("div", { class: "zac-audit-row" });
+          const timeStr = e.ts ? new Date(e.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+          row.append(
+            make("span", { class: "zac-audit-time", text: timeStr }),
+            make("span", { class: "zac-audit-host", text: e.host || e.tool }),
+            make("span", { class: "zac-audit-msg", text: e.summary })
+          );
+          auditLogList.append(row);
         }
       }
     }
@@ -6543,7 +6826,21 @@
     });
     blockForm.append(blockHostInput, addBlockBtn);
     blockedBlock.append(blockedSitesList, blockForm);
-    sitePermCard.append(sitePermHead, approvedBlock, blockedBlock);
+    const auditBlock = make("div", { class: "zac-appear-block" });
+    const auditHead = make("div", { class: "zac-slider-top" });
+    auditHead.append(make("span", { class: "zac-field-label", text: "Recent AI Actions (Audit Log)" }));
+    const clearAuditBtn = make("button", { class: "zac-reset-btn", type: "button", title: "Clear action audit log" });
+    clearAuditBtn.append(icon("trash", 10), make("span", { text: "Clear" }));
+    clearAuditBtn.addEventListener("click", () => {
+      clearAuditLog();
+      renderSitePermissionsSettings();
+      showToast("Cleared audit log");
+    });
+    auditHead.append(clearAuditBtn);
+    auditLogList = make("div", { class: "zac-audit-list" });
+    auditBlock.append(auditHead, auditLogList);
+
+    sitePermCard.append(sitePermHead, approvedBlock, blockedBlock, auditBlock);
 
     const setFooter = make("div", { class: "zac-settings-footer" });
     const saveBtn = make("button", { class: "zac-btn zac-btn-primary zac-btn-full", type: "button", text: "Save Settings" });
