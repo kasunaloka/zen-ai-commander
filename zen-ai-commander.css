@@ -2438,8 +2438,12 @@
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
 }
 
-#zac-fab .zac-sc-card:hover {
-  border-color: color-mix(in srgb, var(--zac-accent, #8b7cff) 38%, var(--zac-border-strong, rgba(255, 255, 255, 0.14)));
+#zac-fab .zac-sc-card:hover,
+#zac-fab .zac-sc-card:focus-within {
+  border-color: color-mix(in srgb, var(--zac-accent, #8b7cff) 65%, var(--zac-border-strong, rgba(255, 255, 255, 0.16)));
+  box-shadow:
+    0 0 14px color-mix(in srgb, var(--zac-accent, #8b7cff) 28%, transparent),
+    0 6px 20px rgba(0, 0, 0, 0.42);
 }
 
 #zac-fab.zac-fab-busy .zac-sc-card {
@@ -2460,9 +2464,11 @@
 }
 
 #zac-fab .zac-sc-card:hover .zac-sc-expand,
+#zac-fab .zac-sc-card:focus-within .zac-sc-expand,
 #zac-fab.zac-fab-busy .zac-sc-expand,
 #zac-fab.zac-fab-paused .zac-sc-expand,
-#zac-fab.zac-voice-active .zac-sc-expand {
+#zac-fab.zac-voice-active .zac-sc-expand,
+#zac-fab.zac-fab-confirm .zac-sc-expand {
   grid-template-rows: 1fr;
   opacity: 1;
 }
@@ -3141,4 +3147,150 @@ button.zac-set-tab.active {
   resize: vertical;
   line-height: 1.4;
   font-family: inherit;
+}
+
+/* ---------------- Sidebar Controller: Inline Permission Card & Quick Ask ---------------- */
+
+#zac-fab.zac-fab-confirm .zac-sc-card {
+  border-color: color-mix(in srgb, var(--zac-accent, #8b7cff) 85%, #ffffff);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--zac-accent, #8b7cff) 36%, transparent),
+    0 0 18px color-mix(in srgb, var(--zac-accent, #8b7cff) 42%, transparent),
+    0 8px 24px rgba(0, 0, 0, 0.52);
+}
+
+#zac-fab.zac-fab-confirm-danger .zac-sc-card {
+  border-color: rgba(248, 113, 113, 0.85);
+  box-shadow:
+    0 0 0 1px rgba(248, 113, 113, 0.35),
+    0 0 18px rgba(248, 113, 113, 0.4),
+    0 8px 24px rgba(0, 0, 0, 0.52);
+}
+
+#zac-fab.zac-fab-confirm .zac-voice-stage,
+#zac-fab.zac-fab-confirm .zac-sc-quick-row {
+  display: none;
+}
+
+#zac-fab .zac-sc-confirm-slot {
+  padding: 8px 8px 2px;
+}
+
+#zac-fab .zac-sc-confirm-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--zac-accent, #8b7cff) 10%, var(--zac-card-elev, #1b1b1f));
+  border: 1px solid color-mix(in srgb, var(--zac-accent, #8b7cff) 45%, transparent);
+}
+
+#zac-fab .zac-sc-confirm-card.zac-sc-confirm-danger {
+  background: color-mix(in srgb, #f87171 12%, var(--zac-card-elev, #1b1b1f));
+  border-color: rgba(248, 113, 113, 0.5);
+}
+
+#zac-fab .zac-sc-confirm-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--zac-text, #f4f4f6);
+  line-height: 1.25;
+}
+
+#zac-fab .zac-sc-confirm-head svg {
+  color: var(--zac-accent, #8b7cff);
+  flex-shrink: 0;
+}
+
+#zac-fab .zac-sc-confirm-danger .zac-sc-confirm-head svg {
+  color: #f87171;
+}
+
+#zac-fab .zac-sc-confirm-body {
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--zac-muted, #a1a1aa);
+  white-space: pre-line;
+  word-break: break-word;
+  max-height: 54px;
+  overflow-y: auto;
+}
+
+#zac-fab .zac-sc-confirm-btns {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+#zac-fab button.zac-sc-cbtn {
+  appearance: none !important;
+  -moz-appearance: none !important;
+  flex: 1;
+  height: 25px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--zac-border-strong, rgba(255, 255, 255, 0.14));
+  background: var(--zac-card, #141417);
+  color: var(--zac-text, #f4f4f6);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
+}
+
+#zac-fab button.zac-sc-cbtn:hover {
+  background: var(--zac-card-hover, #25252b);
+}
+
+#zac-fab button.zac-sc-cbtn-allow {
+  background: var(--zac-accent, #8b7cff);
+  color: var(--zac-accent-fg, #111114);
+  border-color: transparent;
+}
+
+#zac-fab button.zac-sc-cbtn-allow:hover {
+  opacity: 0.9;
+}
+
+#zac-fab button.zac-sc-cbtn-danger {
+  background: #f87171;
+  color: #111114;
+  border-color: transparent;
+}
+
+#zac-fab .zac-sc-quick-row {
+  padding: 4px 10px 2px;
+}
+
+#zac-fab input.zac-sc-quick-input {
+  appearance: none !important;
+  -moz-appearance: none !important;
+  width: 100%;
+  height: 27px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--zac-border-strong, rgba(255, 255, 255, 0.12));
+  background: color-mix(in srgb, var(--zac-card, #141417) 75%, #000000);
+  color: var(--zac-text, #f4f4f6);
+  font-size: 11px;
+  outline: none;
+  box-sizing: border-box;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+#zac-fab input.zac-sc-quick-input:focus {
+  border-color: var(--zac-accent, #8b7cff);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--zac-accent, #8b7cff) 24%, transparent);
+}
+
+#zac-fab input.zac-sc-quick-input::placeholder {
+  color: var(--zac-muted, #85858f);
 }

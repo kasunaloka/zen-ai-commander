@@ -2838,7 +2838,9 @@
     }
     if (approvedWebHosts.has(host)) return { ok: true, host };
 
-    if (isMinimized || panel?.state !== "open") restoreFromFab();
+    if (!isCommanderOpen() && (!fabWrap || !fabWrap.isConnected || !getConfig().showSidebarController)) {
+      restoreFromFab();
+    }
     const choice = await requestConfirm(
       `Allow Website Control on ${host}?`,
       `Page: ${tab?.label || host}\nURL: ${url}\nRequested action: ${actionDesc}\n\nSafety: Passwords & payment fields are always blocked. Risky clicks (delete/pay/publish) always ask again.`,
@@ -3686,7 +3688,9 @@
       if (action === "click" && args.ref) {
         const label = known?.label || "";
         if (label && RISKY_CLICK_RE.test(label)) {
-          if (isMinimized || panel?.state !== "open") restoreFromFab();
+          if (!isCommanderOpen() && (!fabWrap || !fabWrap.isConnected || !getConfig().showSidebarController)) {
+            restoreFromFab();
+          }
           const approved = await requestConfirm(
             `Allow clicking "${label}"?`,
             `Page: ${tab.label || "Active tab"}\nAction: click [${args.ref}] "${label}"`,
@@ -3800,7 +3804,9 @@
           const known = lastPageRefMap.get(st.ref);
           const label = known?.label || "";
           if (label && RISKY_CLICK_RE.test(label)) {
-            if (isMinimized || panel?.state !== "open") restoreFromFab();
+            if (!isCommanderOpen() && (!fabWrap || !fabWrap.isConnected || !getConfig().showSidebarController)) {
+              restoreFromFab();
+            }
             const approved = await requestConfirm(
               `Allow clicking "${label}"?`,
               `Batch step ${i + 1}/${steps.length}\nPage: ${tab.label || "Active tab"}\nAction: click [${st.ref}] "${label}"`,
@@ -4679,6 +4685,8 @@
   let fabVoiceStage;
   let fabVoiceOrb;
   let fabVoiceCaption;
+  let fabConfirmSlot;
+  let fabQuickInput;
   let composerMicBtn;
   let voiceReplyBtn;
   let voiceSelect;
@@ -6538,7 +6546,32 @@
     fabVoiceCaption = make("div", { class: "zac-voice-caption", text: "Click orb or mic to talk" });
     fabVoiceStage.append(fabVoiceOrb, fabVoiceCaption);
 
-    expandInner.append(fabVoiceStage, head, progressTrack);
+    // Inline Permission / Confirmation Slot (auto-expands & locks card when AI requests approval)
+    fabConfirmSlot = make("div", { class: "zac-sc-confirm-slot" });
+    fabConfirmSlot.style.display = "none";
+
+    // Quick inline mini-prompt input right inside the sidebar card
+    const quickForm = make("div", { class: "zac-sc-quick-row" });
+    fabQuickInput = make("input", {
+      class: "zac-sc-quick-input",
+      type: "text",
+      placeholder: "Quick ask or /command… ↵"
+    });
+    fabQuickInput.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter" && fabQuickInput.value.trim()) {
+        e.preventDefault();
+        const q = fabQuickInput.value.trim();
+        fabQuickInput.value = "";
+        runUserPrompt(q);
+      } else if (e.key === "Escape") {
+        fabQuickInput.blur();
+      }
+    }, { signal: instanceAbort.signal });
+    fabQuickInput.addEventListener("click", (e) => e.stopPropagation(), { signal: instanceAbort.signal });
+    quickForm.append(fabQuickInput);
+
+    expandInner.append(fabVoiceStage, fabConfirmSlot, quickForm, head, progressTrack);
     expandWrap.append(expandInner);
 
     // ---- Compact Pill Control Row (always visible in Zen Sidebar, matches Zen Media Controller) ----
@@ -6945,38 +6978,80 @@
   function requestConfirm(title, details, approveText = "Approve", destructive = false, secondaryApprove = null) {
     return new Promise((resolve) => {
       pendingConfirmResolver = resolve;
-      confirmSlot.replaceChildren();
 
-      const card = make("div", { class: `zac-confirm-card${destructive ? " zac-confirm-danger" : ""}` });
-      const head = make("div", { class: "zac-confirm-head" });
-      head.append(icon("alert", 13), make("span", { text: title }));
+      // 1. Render inside main panel/sidebar confirmSlot
+      if (confirmSlot) {
+        confirmSlot.replaceChildren();
+        const card = make("div", { class: `zac-confirm-card${destructive ? " zac-confirm-danger" : ""}` });
+        const head = make("div", { class: "zac-confirm-head" });
+        head.append(icon("alert", 13), make("span", { text: title }));
 
-      const body = make("pre", { class: "zac-confirm-body", text: details || "" });
-      const footer = make("div", { class: "zac-confirm-footer" });
+        const body = make("pre", { class: "zac-confirm-body", text: details || "" });
+        const footer = make("div", { class: "zac-confirm-footer" });
 
-      const denyBtn = make("button", { class: "zac-btn zac-btn-outline", type: "button", text: "Deny (Esc)" });
-      denyBtn.addEventListener("click", () => resolveConfirm(false));
-      footer.append(denyBtn);
+        const denyBtn = make("button", { class: "zac-btn zac-btn-outline", type: "button", text: "Deny (Esc)" });
+        denyBtn.addEventListener("click", () => resolveConfirm(false));
+        footer.append(denyBtn);
 
-      if (secondaryApprove?.label) {
-        const secBtn = make("button", { class: "zac-btn zac-btn-outline", type: "button", text: secondaryApprove.label });
-        secBtn.addEventListener("click", () => resolveConfirm(secondaryApprove.value ?? "once"));
-        footer.append(secBtn);
+        if (secondaryApprove?.label) {
+          const secBtn = make("button", { class: "zac-btn zac-btn-outline", type: "button", text: secondaryApprove.label });
+          secBtn.addEventListener("click", () => resolveConfirm(secondaryApprove.value ?? "once"));
+          footer.append(secBtn);
+        }
+
+        const okBtn = make("button", {
+          class: `zac-btn ${destructive ? "zac-btn-destructive" : "zac-btn-primary"}`,
+          type: "button",
+          text: approveText
+        });
+        okBtn.addEventListener("click", () => resolveConfirm(true));
+
+        footer.append(okBtn);
+        card.append(head, body, footer);
+        confirmSlot.append(card);
+        confirmSlot.style.display = "block";
+        if (isCommanderOpen()) {
+          okBtn.focus();
+          scrollChatToBottom(true);
+        }
       }
 
-      const okBtn = make("button", {
-        class: `zac-btn ${destructive ? "zac-btn-destructive" : "zac-btn-primary"}`,
-        type: "button",
-        text: approveText
-      });
-      okBtn.addEventListener("click", () => resolveConfirm(true));
+      // 2. Mirror compact interactive permission card directly inside the Zen Sidebar AI Controller!
+      if (fabConfirmSlot && fabWrap && fabWrap.isConnected) {
+        fabConfirmSlot.replaceChildren();
+        const scCard = make("div", { class: `zac-sc-confirm-card${destructive ? " zac-sc-confirm-danger" : ""}` });
+        const scHead = make("div", { class: "zac-sc-confirm-head" });
+        scHead.append(icon("shield", 12), make("span", { text: title }));
 
-      footer.append(okBtn);
-      card.append(head, body, footer);
-      confirmSlot.append(card);
-      confirmSlot.style.display = "block";
-      okBtn.focus();
-      scrollChatToBottom(true);
+        const firstLines = String(details || "").split("\n").filter(Boolean).slice(0, 3).join("\n");
+        const scBody = make("div", { class: "zac-sc-confirm-body", text: firstLines });
+
+        const scBtns = make("div", { class: "zac-sc-confirm-btns" });
+        const scOk = make("button", {
+          class: `zac-sc-cbtn ${destructive ? "zac-sc-cbtn-danger" : "zac-sc-cbtn-allow"}`,
+          type: "button",
+          text: approveText.length > 18 ? "Allow" : approveText
+        });
+        scOk.addEventListener("click", (e) => { e.stopPropagation(); resolveConfirm(true); });
+        scBtns.append(scOk);
+
+        if (secondaryApprove?.label) {
+          const scOnce = make("button", { class: "zac-sc-cbtn", type: "button", text: "Once" });
+          scOnce.addEventListener("click", (e) => { e.stopPropagation(); resolveConfirm(secondaryApprove.value ?? "once"); });
+          scBtns.append(scOnce);
+        }
+
+        const scDeny = make("button", { class: "zac-sc-cbtn", type: "button", text: "Deny" });
+        scDeny.addEventListener("click", (e) => { e.stopPropagation(); resolveConfirm(false); });
+        scBtns.append(scDeny);
+
+        scCard.append(scHead, scBody, scBtns);
+        fabConfirmSlot.append(scCard);
+        fabConfirmSlot.style.display = "block";
+        fabWrap.classList.add("zac-fab-confirm");
+        fabWrap.classList.toggle("zac-fab-confirm-danger", Boolean(destructive));
+        setFabStatus("Permission needed");
+      }
     });
   }
 
@@ -6984,6 +7059,13 @@
     if (confirmSlot) {
       confirmSlot.style.display = "none";
       confirmSlot.replaceChildren();
+    }
+    if (fabConfirmSlot) {
+      fabConfirmSlot.style.display = "none";
+      fabConfirmSlot.replaceChildren();
+    }
+    if (fabWrap) {
+      fabWrap.classList.remove("zac-fab-confirm", "zac-fab-confirm-danger");
     }
     if (pendingConfirmResolver) {
       const fn = pendingConfirmResolver;
