@@ -24,8 +24,8 @@
   const FAB_ID = "zac-fab";
   const PREF_PREFIX = "extensions.zenaicommander.";
   const ZTGC_PREF = "extensions.zentabgroupcolors.map";
-  const MAX_TOOL_ROUNDS = 5;
-  const MAX_WEB_TOOL_ROUNDS = 15;
+  const MAX_TOOL_ROUNDS = 15;
+  const MAX_WEB_TOOL_ROUNDS = 40;
   const RISKY_CLICK_RE = /\b(delete|remove|pay|purchase|checkout|buy now|place order|confirm order|send email|publish|transfer|withdraw)\b/i;
 
   const ACCENT_PRESETS = [
@@ -5423,6 +5423,44 @@
     ].join("\n");
   }
 
+  function buildRequestMessagesWithPruning(workingMessages) {
+    // Keep the most recent 4 tool responses and latest 1 screenshot intact; compact older snapshots/images
+    // so long 20-40 step agent loops never overflow context limits.
+    const toolIndices = [];
+    const shotIndices = [];
+    for (let i = 0; i < workingMessages.length; i++) {
+      const m = workingMessages[i];
+      if (m.role === "tool") toolIndices.push(i);
+      else if (m.role === "user" && Array.isArray(m.content) && m.content.some((p) => p?.type === "image_url")) {
+        shotIndices.push(i);
+      }
+    }
+    const keepTools = new Set(toolIndices.slice(-4));
+    const keepShots = new Set(shotIndices.slice(-1));
+
+    return workingMessages.map((m, idx) => {
+      if (m.role === "tool" && !keepTools.has(idx) && String(m.content || "").length > 360) {
+        let summaryObj = { ok: true, note: "Older page state omitted to save context." };
+        try {
+          const parsed = JSON.parse(m.content);
+          summaryObj = {
+            ok: Boolean(parsed.ok),
+            url: parsed.url,
+            title: parsed.title,
+            action: parsed.action,
+            note: "Older snapshot pruned; use latest tool results."
+          };
+        } catch {}
+        return { ...m, content: JSON.stringify(summaryObj) };
+      }
+      if (m.role === "user" && Array.isArray(m.content) && !keepShots.has(idx)) {
+        const textPart = m.content.find((p) => p?.type === "text")?.text || "[Visual screenshot]";
+        return { role: "user", content: `${textPart} (older screenshot omitted to save context)` };
+      }
+      return m;
+    });
+  }
+
   async function runUserPrompt(text, opts = {}) {
     const clean = String(text || "").trim();
     if (!clean || isBusy) return;
@@ -5509,7 +5547,8 @@
 
         let assistantMsg;
         try {
-          assistantMsg = await streamChatWithFallback(workingMessages, activeConfig, activeAbort.signal, {
+          const reqMessages = buildRequestMessagesWithPruning(workingMessages);
+          assistantMsg = await streamChatWithFallback(reqMessages, activeConfig, activeAbort.signal, {
             onFallback(fbModel, status) {
               activeConfig = { ...activeConfig, model: fbModel };
               showToast(`Rate limit (${status}) — switched to ${fbModel}`, "warn");
@@ -5567,7 +5606,7 @@
           } catch {}
 
           const stepDesc = describeToolRunning(fnName, parsedArgs);
-          if (isMinimized) setFabStatus(stepDesc);
+          setFabStatus(`Step ${round + 1}/${maxRounds} · ${stepDesc}`);
 
           const toolUi = uiTurn.addToolTrace(fnName, parsedArgs);
           const result = await executeTool(fnName, parsedArgs, {
@@ -5576,7 +5615,7 @@
           });
 
           toolUi.complete(result.status, result.summary, result.payload, result.undo);
-          if (isMinimized) setFabStatus(result.summary);
+          setFabStatus(`Step ${round + 1}/${maxRounds} · ${result.summary}`);
           applyThemeAccent();
 
           workingMessages.push({
@@ -5599,7 +5638,7 @@
         }
       }
 
-      if (!finalText) finalText = "Completed the requested browser actions.";
+      if (!finalText) finalText = `Reached ${maxRounds} steps — reply "continue" to keep going with the remaining actions.`;
       conversation.push({ role: "assistant", content: finalText });
       saveThreadSnapshot(activeThreadId, conversation[0]?.content || lastUserPrompt, activeConfig.model, conversation);
       renderRecents();
