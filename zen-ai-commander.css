@@ -2396,8 +2396,8 @@
   pointer-events: auto;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  max-width: 260px;
+  gap: 6px;
+  max-width: 340px;
   height: 34px;
   padding: 0 6px 0 13px;
   border-radius: 999px;
@@ -2413,6 +2413,39 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+#zac-fab button.zac-fab-pause {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--zac-border-strong, rgba(255, 255, 255, 0.16));
+  border-radius: 999px;
+  background: var(--zac-card-elev, #1c1c1f);
+  color: var(--zac-text, #f3f3f5);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+#zac-fab button.zac-fab-pause:hover {
+  border-color: var(--zac-accent, #8b7cff);
+}
+
+#zac-fab.zac-fab-paused button.zac-fab-pause {
+  background: var(--zac-accent, #8b7cff);
+  border-color: var(--zac-accent, #8b7cff);
+  color: var(--zac-accent-fg, #111111);
+}
+
+#zac-fab.zac-fab-paused button.zac-fab-btn {
+  animation: none;
+  border-color: #fbbf24;
+  color: #fbbf24;
 }
 
 #zac-fab button.zac-fab-stop {
@@ -2434,4 +2467,42 @@
 
 #zac-fab button.zac-fab-stop:hover {
   filter: brightness(1.08);
+}
+
+/* ---------------- Settings: Site Permissions & Blocklist ---------------- */
+
+#zac-panel .zac-site-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 24px;
+  align-items: center;
+}
+
+#zac-panel .zac-site-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 6px 0 10px;
+  border-radius: 999px;
+  font-size: 0.84em;
+  font-weight: 500;
+  color: var(--zac-text);
+  border: 1px solid var(--zac-border-strong);
+  background: var(--zac-card);
+}
+
+#zac-panel .zac-site-approved {
+  border-color: color-mix(in srgb, #4ade80 38%, var(--zac-border));
+  background: color-mix(in srgb, #4ade80 10%, var(--zac-card));
+}
+
+#zac-panel .zac-site-blocked {
+  border-color: color-mix(in srgb, #f87171 42%, var(--zac-border));
+  background: color-mix(in srgb, #f87171 10%, var(--zac-card));
+}
+
+#zac-panel .zac-site-blocked svg {
+  color: #f87171;
 }

@@ -52,3 +52,4 @@ A monochrome obsidian, keyboard-first agentic AI command bar for **Zen Browser**
 | `extensions.zenaicommander.iconSize` | `14` | Base icon size in px (`12`–`20`) |
 | `extensions.zenaicommander.uiSize` | `default` | Panel size (`compact`, `default`, `wide`, `xl`) |
 | `extensions.zenaicommander.customCommands` | `[]` | JSON array of user-defined custom `/` slash commands |
+| `extensions.zenaicommander.blockedHosts` | `[]` | JSON array of permanently blocked domains that Website Control will never automate |

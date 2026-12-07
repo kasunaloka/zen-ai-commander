@@ -133,6 +133,8 @@
     read_folder_content: "folder",
     inspect_page: "globe",
     page_action: "pointer",
+    batch_page_actions: "layers",
+    extract_page_data: "table",
     capture_tab: "camera"
   };
 
@@ -149,8 +151,8 @@
     "6. Never invent page contents if reading failed — state clearly what could not be read.",
     "7. If the user message has an [Attached context] block, those tabs/folders are the target of the request. Read them with tools when you need their content.",
     "8. A [Note] at the start of a user message describes actions the user undid manually; trust the fresh browser context over earlier tool results.",
-    "9. For Website Control tasks (clicking buttons, filling forms, creating YouTube playlists, searching inside a site), ALWAYS call inspect_page first to get [eN] element refs, then use page_action. Check scroll.canScrollDown and viewportText — if the target item isn't visible yet, call page_action(scroll, direction='down') to explore further down the page or inside open modals/lists. Use page_action(wait_for, text='...') when waiting for a popup/dialog to appear. After click/scroll/type, page_action automatically returns a fresh snapshot so you can continue immediately. Never invent eN refs.",
-    "10. If capture_tab is available (vision-capable model), use it when DOM labels are unclear, icon-only, or canvas-based."
+    "9. For Website Control tasks (clicking buttons, filling forms, dropdowns, hovering menus, creating YouTube playlists, searching inside a site), ALWAYS call inspect_page first to get [eN] element refs, then use page_action or batch_page_actions (preferred for multi-step sequences like type -> press_key -> wait_for to save turns). Supported actions: click, click_at(x,y), hover, type(clear/append), select_option, check, press_key, scroll, wait, wait_for, navigate, back, forward, reload. Use extract_page_data for tables, links, headings, images, or highlighted selection text. Never invent eN refs.",
+    "10. If capture_tab is available (vision-capable model), use it when DOM labels are unclear, icon-only, or canvas-based. By default capture_tab overlays numbered e1, e2... Set-of-Mark badges on visible elements so you can read the badge and click its ref directly."
   ].join("\n");
 
   const TOOLS_SCHEMA = [
@@ -294,7 +296,7 @@
       type: "function",
       function: {
         name: "inspect_page",
-        description: "Inspect visible interactive elements (buttons, inputs, links, menus, active dialogs/modals), scroll position (canScrollDown/percent), and visible viewportText on the active tab or a specific tab. Returns indexed refs like e1, e2 for page_action.",
+        description: "Inspect visible interactive elements (buttons, inputs, links, dropdown options, menus, active dialogs/modals), scroll position (canScrollDown/percent), and visible viewportText on the active tab or a specific tab. Returns indexed refs like e1, e2 for page_action.",
         parameters: {
           type: "object",
           properties: {
@@ -309,21 +311,81 @@
       type: "function",
       function: {
         name: "page_action",
-        description: "Interact with a webpage: click an element ref, type into an input, press a key, scroll the page or an inner modal/container, wait_for text/dialog to appear, wait, or navigate. Automatically returns an updated page snapshot after acting.",
+        description: "Interact with a webpage: click, click_at(x,y), hover, type, select_option, check, press_key, scroll, wait, wait_for, navigate, back, forward, or reload. Automatically returns an updated page snapshot after acting.",
         parameters: {
           type: "object",
           properties: {
-            action: { type: "string", enum: ["click", "type", "press_key", "scroll", "wait", "wait_for", "navigate"] },
-            ref: { type: "string", description: "Element ref from inspect_page (e.g. 'e14') for click/type/press_key, or scrollable container ref for scroll." },
-            text: { type: "string", description: "Text to enter for action='type', or text to wait for when action='wait_for'." },
+            action: { type: "string", enum: ["click", "click_at", "hover", "type", "select_option", "check", "press_key", "scroll", "wait", "wait_for", "navigate", "back", "forward", "reload"] },
+            ref: { type: "string", description: "Element ref from inspect_page (e.g. 'e14') for click/hover/type/select_option/check/press_key, or scrollable container ref for scroll." },
+            text: { type: "string", description: "Text to enter for action='type', option text for action='select_option', or text to wait for when action='wait_for'." },
+            value: { type: "string", description: "Option value or label for action='select_option'." },
+            checked: { type: "boolean", description: "Desired checkbox/switch state for action='check' (toggles if omitted)." },
+            clear: { type: "boolean", description: "Clear existing input value before typing (default true). Set false to append." },
+            append: { type: "boolean", description: "Append to existing text instead of replacing (default false)." },
             pressEnter: { type: "boolean", description: "Press Enter after typing (default false)." },
             key: { type: "string", description: "Key name for action='press_key' (e.g. 'Enter', 'Escape', 'ArrowDown', 'Tab')." },
             direction: { type: "string", enum: ["down", "up", "top", "bottom"], description: "Scroll direction for action='scroll'." },
+            x: { type: "number", description: "Viewport X coordinate for action='click_at'." },
+            y: { type: "number", description: "Viewport Y coordinate for action='click_at'." },
             ms: { type: "integer", minimum: 200, maximum: 6000, description: "Milliseconds to wait (action='wait') or timeout (action='wait_for')." },
             url: { type: "string", description: "Target URL for action='navigate'." },
             tabIndex: { type: "integer", description: "Tab index (defaults to active tab)." }
           },
           required: ["action"]
+        }
+      }
+    },
+    {
+      type: "function",
+      function: {
+        name: "batch_page_actions",
+        description: "Execute a sequence of up to 8 webpage actions in a single turn (e.g., type -> press_key -> wait_for) to reduce latency and API calls. Returns a fresh page snapshot after the final step.",
+        parameters: {
+          type: "object",
+          properties: {
+            tabIndex: { type: "integer", description: "Tab index (defaults to active tab)." },
+            steps: {
+              type: "array",
+              minItems: 1,
+              maxItems: 8,
+              items: {
+                type: "object",
+                properties: {
+                  action: { type: "string", enum: ["click", "click_at", "hover", "type", "select_option", "check", "press_key", "scroll", "wait", "wait_for"] },
+                  ref: { type: "string" },
+                  text: { type: "string" },
+                  value: { type: "string" },
+                  checked: { type: "boolean" },
+                  clear: { type: "boolean" },
+                  append: { type: "boolean" },
+                  pressEnter: { type: "boolean" },
+                  key: { type: "string" },
+                  direction: { type: "string", enum: ["down", "up", "top", "bottom"] },
+                  x: { type: "number" },
+                  y: { type: "number" },
+                  ms: { type: "integer", minimum: 200, maximum: 6000 }
+                },
+                required: ["action"]
+              }
+            }
+          },
+          required: ["steps"]
+        }
+      }
+    },
+    {
+      type: "function",
+      function: {
+        name: "extract_page_data",
+        description: "Extract structured data from the active tab: HTML tables, filtered links, headings outline, visible images, or the user's currently highlighted selection text.",
+        parameters: {
+          type: "object",
+          properties: {
+            kind: { type: "string", enum: ["tables", "links", "headings", "images", "selection", "all"], description: "Type of structured data to extract (default 'all')." },
+            query: { type: "string", description: "Optional case-insensitive filter for links, headings, or images." },
+            maxItems: { type: "integer", minimum: 5, maximum: 100, description: "Max items to return (default 50)." },
+            tabIndex: { type: "integer", description: "Tab index (defaults to active tab)." }
+          }
         }
       }
     }
@@ -334,11 +396,12 @@
       type: "function",
       function: {
         name: "capture_tab",
-        description: "Capture a visual screenshot of the currently visible tab viewport so you can inspect visual layout, images, charts, or icon-only UI elements.",
+        description: "Capture a visual screenshot of the currently visible tab viewport with optional Set-of-Mark numbered e1, e2... badges overlaid on interactive elements so you can see icon-only buttons, images, charts, and click refs accurately.",
         parameters: {
           type: "object",
           properties: {
-            tabIndex: { type: "integer", description: "Tab index (defaults to active tab)." }
+            tabIndex: { type: "integer", description: "Tab index (defaults to active tab)." },
+            annotate: { type: "boolean", description: "Overlay numbered e1, e2... badges on visible interactive elements before capturing (default true)." }
           }
         }
       }
@@ -525,6 +588,20 @@
     camera: [
       ["path", { d: "M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" }],
       ["circle", { cx: "12", cy: "13", r: "3" }]
+    ],
+    pause: [
+      ["rect", { x: "6", y: "4", width: "4", height: "16", rx: "1" }],
+      ["rect", { x: "14", y: "4", width: "4", height: "16", rx: "1" }]
+    ],
+    play: [
+      ["polygon", { points: "6 4 20 12 6 20 6 4" }]
+    ],
+    table: [
+      ["rect", { x: "3", y: "3", width: "18", height: "18", rx: "2" }],
+      ["path", { d: "M3 9h18M3 15h18M9 3v18" }]
+    ],
+    shield: [
+      ["path", { d: "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" }]
     ]
   };
 
@@ -616,7 +693,7 @@
     const m = String(cfg.model || "").toLowerCase();
     if (prov === "deepseek") return false;
     if (prov === "gemini" || prov === "openai") return true;
-    if (/vision|\bvl\b|-vl|gemini|gpt-4o|gpt-4\.1|gemma-3|llama-4|claude-3|claude-4|pixtral|llava|minicpm-v|qwen2\.5-vl|qwen2\.5vl/i.test(m)) {
+    if (/vision|\bvl\b|-vl|gemini|gpt-4o|gpt-4\.1|gemma-[34]|llama-4|claude-3|claude-4|pixtral|llava|minicpm-v|qwen2\.5-vl|qwen2\.5vl/i.test(m)) {
       return true;
     }
     return false;
@@ -1273,20 +1350,162 @@
           return String(raw).replace(/\\s+/g, " ").trim().slice(0, 80);
         };
 
-        const flashEl = (el, accent) => {
+        const flashEl = (el, accent, actionText) => {
           try {
+            const color = accent || "#8B7CFF";
             const prevOutline = el.style.outline;
             const prevOffset = el.style.outlineOffset;
-            el.style.outline = "2px solid " + (accent || "#8B7CFF");
+            el.style.outline = "2px solid " + color;
             el.style.outlineOffset = "2px";
             win.setTimeout(() => {
               try { el.style.outline = prevOutline; el.style.outlineOffset = prevOffset; } catch {}
-            }, 650);
+            }, 900);
+            if (actionText && doc.body) {
+              const old = doc.getElementById("zac-live-badge");
+              if (old) old.remove();
+              const pill = doc.createElement("div");
+              pill.id = "zac-live-badge";
+              pill.textContent = String(actionText).slice(0, 64);
+              pill.style.cssText = [
+                "position:fixed", "top:14px", "right:14px", "z-index:2147483647",
+                "pointer-events:none", "padding:6px 12px", "border-radius:999px",
+                "background:#141417", "color:#f5f5f7", "font:600 12px/1.2 system-ui,sans-serif",
+                "border:1.5px solid " + color, "box-shadow:0 8px 24px rgba(0,0,0,0.42)",
+                "transition:opacity 0.25s ease"
+              ].join(";");
+              doc.body.appendChild(pill);
+              win.setTimeout(() => { try { pill.style.opacity = "0"; } catch {} }, 1350);
+              win.setTimeout(() => { try { pill.remove(); } catch {} }, 1650);
+            }
           } catch {}
         };
 
-        if (req.mode === "inspect") {
-          const maxEl = Math.max(10, Math.min(120, Number(req.maxElements) || 80));
+        const deepElementFromPoint = (x, y) => {
+          let el = doc.elementFromPoint ? doc.elementFromPoint(x, y) : null;
+          let guard = 0;
+          while (el && el.shadowRoot && el.shadowRoot.elementFromPoint && guard++ < 8) {
+            const inner = el.shadowRoot.elementFromPoint(x, y);
+            if (!inner || inner === el) break;
+            el = inner;
+          }
+          return el;
+        };
+
+        if (req.mode === "som_clear") {
+          const old = doc.getElementById("zac-som-overlay");
+          if (old) old.remove();
+          send({ ok: true, cleared: true });
+          return;
+        }
+
+        if (req.mode === "extract") {
+          const kind = String(req.kind || "all").toLowerCase();
+          const q = String(req.query || "").trim().toLowerCase();
+          const maxItems = Math.max(5, Math.min(100, Number(req.maxItems) || 50));
+          const result = {
+            ok: true,
+            kind,
+            title: (doc.title || "").trim(),
+            url: String(win.location && win.location.href || "")
+          };
+
+          const getSelectionText = () => {
+            try { return String((win.getSelection && win.getSelection().toString()) || "").trim().slice(0, 6000); } catch { return ""; }
+          };
+
+          const getTables = () => {
+            const tables = [];
+            try {
+              const tNodes = Array.from(doc.querySelectorAll("table")).filter(isVisible).slice(0, 6);
+              for (const tbl of tNodes) {
+                const rows = [];
+                const trList = Array.from(tbl.querySelectorAll("tr")).slice(0, 40);
+                for (const tr of trList) {
+                  const cells = Array.from(tr.querySelectorAll("th, td")).slice(0, 14).map((c) =>
+                    String(c.innerText || c.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 120)
+                  );
+                  if (cells.some(Boolean)) rows.push(cells);
+                }
+                if (rows.length) {
+                  const caption = String((tbl.caption && tbl.caption.innerText) || "").trim().slice(0, 80);
+                  tables.push({ caption: caption || undefined, rowCount: rows.length, rows });
+                }
+              }
+            } catch {}
+            return tables;
+          };
+
+          const getLinks = () => {
+            const links = [];
+            const seenHref = new Set();
+            try {
+              for (const a of doc.querySelectorAll("a[href]")) {
+                if (!isVisible(a)) continue;
+                const href = String(a.href || "").trim();
+                if (!href || href.startsWith("javascript:") || seenHref.has(href)) continue;
+                const text = String(a.innerText || a.getAttribute("aria-label") || a.getAttribute("title") || "").replace(/\\s+/g, " ").trim().slice(0, 110);
+                if (q && !(text + " " + href).toLowerCase().includes(q)) continue;
+                seenHref.add(href);
+                links.push({ text: text || href.slice(0, 60), href });
+                if (links.length >= maxItems) break;
+              }
+            } catch {}
+            return links;
+          };
+
+          const getHeadings = () => {
+            const out = [];
+            try {
+              for (const h of doc.querySelectorAll("h1, h2, h3, h4")) {
+                if (!isVisible(h)) continue;
+                const text = String(h.innerText || h.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 140);
+                if (!text) continue;
+                if (q && !text.toLowerCase().includes(q)) continue;
+                out.push({ level: Number(h.tagName.slice(1)) || 2, text });
+                if (out.length >= maxItems) break;
+              }
+            } catch {}
+            return out;
+          };
+
+          const getImages = () => {
+            const out = [];
+            const seenSrc = new Set();
+            try {
+              for (const img of doc.querySelectorAll("img[src]")) {
+                if (!isVisible(img)) continue;
+                const src = String(img.currentSrc || img.src || "").trim();
+                if (!src || src.startsWith("data:") || seenSrc.has(src)) continue;
+                const r = img.getBoundingClientRect();
+                if (r.width < 32 || r.height < 32) continue;
+                const alt = String(img.alt || img.title || "").replace(/\\s+/g, " ").trim().slice(0, 120);
+                if (q && !(alt + " " + src).toLowerCase().includes(q)) continue;
+                seenSrc.add(src);
+                out.push({ alt, src, width: Math.round(r.width), height: Math.round(r.height) });
+                if (out.length >= Math.min(maxItems, 40)) break;
+              }
+            } catch {}
+            return out;
+          };
+
+          if (kind === "selection") result.selection = getSelectionText();
+          else if (kind === "tables") result.tables = getTables();
+          else if (kind === "links") result.links = getLinks();
+          else if (kind === "headings") result.headings = getHeadings();
+          else if (kind === "images") result.images = getImages();
+          else {
+            result.selection = getSelectionText() || undefined;
+            result.headings = getHeadings().slice(0, 25);
+            result.tables = getTables().slice(0, 3);
+            result.links = getLinks().slice(0, 25);
+          }
+          send(result);
+          return;
+        }
+
+        if (req.mode === "inspect" || req.mode === "som_show") {
+          const isSom = req.mode === "som_show";
+          const maxEl = Math.max(10, Math.min(120, Number(req.maxElements) || (isSom ? 55 : 80)));
           const q = String(req.query || "").trim().toLowerCase();
           const vh = Math.round(win.innerHeight || 800);
           const vw = Math.round(win.innerWidth || 1280);
@@ -1343,11 +1562,25 @@
             else offPageEls.push(el);
           }
 
-          const ordered = [
-            ...dialogEls.map((el) => ({ el, inDialog: true, inVp: true })),
-            ...vpPageEls.map((el) => ({ el, inDialog: false, inVp: true })),
-            ...offPageEls.map((el) => ({ el, inDialog: false, inVp: false }))
-          ];
+          const ordered = isSom
+            ? [
+                ...dialogEls.map((el) => ({ el, inDialog: true, inVp: true })),
+                ...vpPageEls.map((el) => ({ el, inDialog: false, inVp: true }))
+              ]
+            : [
+                ...dialogEls.map((el) => ({ el, inDialog: true, inVp: true })),
+                ...vpPageEls.map((el) => ({ el, inDialog: false, inVp: true })),
+                ...offPageEls.map((el) => ({ el, inDialog: false, inVp: false }))
+              ];
+
+          let somLayer = null;
+          if (isSom && doc.body) {
+            const oldSom = doc.getElementById("zac-som-overlay");
+            if (oldSom) oldSom.remove();
+            somLayer = doc.createElement("div");
+            somLayer.id = "zac-som-overlay";
+            somLayer.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483646;";
+          }
 
           const items = [];
           let idx = 1;
@@ -1361,13 +1594,13 @@
             const val = (tag === "input" || tag === "textarea" || tag === "select")
               ? String(el.value || "").slice(0, 50)
               : "";
-            if (!label && !placeholder && !val && tag !== "input" && tag !== "textarea") continue;
+            if (!isSom && !label && !placeholder && !val && tag !== "input" && tag !== "textarea") continue;
             if (q && !(label + " " + placeholder + " " + tag + " " + val).toLowerCase().includes(q)) continue;
 
             const r = el.getBoundingClientRect();
             const ref = "e" + idx++;
             el.setAttribute("data-zac-ref", ref);
-            items.push({
+            const item = {
               ref,
               tag,
               type: type || undefined,
@@ -1380,9 +1613,36 @@
               inViewport: entry.inVp,
               x: Math.round(r.left + r.width / 2),
               y: Math.round(r.top + r.height / 2)
-            });
+            };
+            if (tag === "select" && el.options) {
+              item.options = Array.from(el.options).slice(0, 20).map((o) => ({
+                value: String(o.value || ""),
+                label: String(o.text || o.label || "").trim().slice(0, 48)
+              }));
+            }
+            items.push(item);
+
+            if (somLayer && entry.inVp && r.top >= -4 && r.left >= -4 && r.top < vh - 8 && r.left < vw - 14) {
+              const tagEl = doc.createElement("div");
+              tagEl.textContent = ref;
+              tagEl.style.cssText = [
+                "position:fixed",
+                "left:" + Math.max(2, Math.round(r.left)) + "px",
+                "top:" + Math.max(2, Math.round(r.top)) + "px",
+                "padding:1px 5px",
+                "border-radius:4px",
+                "background:" + (req.accent || "#8B7CFF"),
+                "color:#111114",
+                "font:700 10px/1.25 ui-monospace,monospace",
+                "box-shadow:0 1px 4px rgba(0,0,0,0.55)",
+                "border:1px solid rgba(255,255,255,0.85)"
+              ].join(";");
+              somLayer.appendChild(tagEl);
+            }
             if (items.length >= maxEl) break;
           }
+
+          if (somLayer && doc.body) doc.body.appendChild(somLayer);
 
           send({
             ok: true,
@@ -1445,6 +1705,7 @@
               if (dir === "top") container.scrollTo({ top: 0, behavior: "smooth" });
               else if (dir === "bottom") container.scrollTo({ top: container.scrollHeight, behavior: "smooth" });
               else container.scrollBy({ top: dir === "up" ? -step : step, behavior: "smooth" });
+              flashEl(container, req.accent, "Scrolling " + dir + "…");
               send({
                 ok: true,
                 action: "scroll",
@@ -1458,6 +1719,7 @@
               if (dir === "top") win.scrollTo({ top: 0, behavior: "smooth" });
               else if (dir === "bottom") win.scrollTo({ top: doc.documentElement.scrollHeight, behavior: "smooth" });
               else win.scrollBy({ top: dir === "up" ? -step : step, behavior: "smooth" });
+              if (doc.body) flashEl(doc.body, req.accent, "Scrolling " + dir + "…");
               send({ ok: true, action: "scroll", direction: dir, target: "window" });
             }
             return;
@@ -1485,22 +1747,104 @@
             return;
           }
 
+          if (action === "click_at") {
+            const x = Number(req.x);
+            const y = Number(req.y);
+            if (!Number.isFinite(x) || !Number.isFinite(y)) {
+              send({ ok: false, error: "click_at requires numeric x and y viewport coordinates." });
+              return;
+            }
+            const ptEl = deepElementFromPoint(x, y);
+            if (!ptEl) {
+              send({ ok: false, error: "No element found at (" + x + ", " + y + ")." });
+              return;
+            }
+            const lbl = getLabel(ptEl);
+            flashEl(ptEl, req.accent, "Clicking (" + Math.round(x) + "," + Math.round(y) + ")");
+            const evOpts = { bubbles: true, cancelable: true, view: win, clientX: x, clientY: y };
+            try { ptEl.dispatchEvent(new win.PointerEvent("pointerdown", evOpts)); } catch {}
+            try { ptEl.dispatchEvent(new win.MouseEvent("mousedown", evOpts)); } catch {}
+            try { ptEl.dispatchEvent(new win.PointerEvent("pointerup", evOpts)); } catch {}
+            try { ptEl.dispatchEvent(new win.MouseEvent("mouseup", evOpts)); } catch {}
+            if (typeof ptEl.click === "function") ptEl.click();
+            send({ ok: true, action: "click_at", x: Math.round(x), y: Math.round(y), label: lbl, tag: (ptEl.tagName || "").toLowerCase() });
+            return;
+          }
+
           const target = req.ref ? findByRef(doc, req.ref) : doc.activeElement;
           if (!target && action !== "press_key") {
             send({ ok: false, error: "Element ref '" + req.ref + "' not found. Call inspect_page to get fresh refs." });
             return;
           }
 
+          if (action === "hover") {
+            target.scrollIntoView({ block: "center", inline: "nearest" });
+            const lbl = getLabel(target);
+            flashEl(target, req.accent, "Hovering " + (lbl || req.ref || "element"));
+            const r = target.getBoundingClientRect();
+            const evOpts = { bubbles: true, cancelable: true, view: win, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+            try { target.dispatchEvent(new win.PointerEvent("pointerover", evOpts)); } catch {}
+            try { target.dispatchEvent(new win.PointerEvent("pointerenter", { ...evOpts, bubbles: false })); } catch {}
+            try { target.dispatchEvent(new win.MouseEvent("mouseover", evOpts)); } catch {}
+            try { target.dispatchEvent(new win.MouseEvent("mouseenter", { ...evOpts, bubbles: false })); } catch {}
+            try { target.dispatchEvent(new win.MouseEvent("mousemove", evOpts)); } catch {}
+            send({ ok: true, action: "hover", ref: req.ref, label: lbl });
+            return;
+          }
+
+          if (action === "select_option") {
+            const want = String(req.value ?? req.text ?? "").trim();
+            if (!want) {
+              send({ ok: false, error: "select_option requires value or text." });
+              return;
+            }
+            target.scrollIntoView({ block: "center", inline: "nearest" });
+            if (target.tagName === "SELECT" && target.options) {
+              const opts = Array.from(target.options);
+              const lower = want.toLowerCase();
+              const match = opts.find((o) => o.value === want || String(o.text || "").trim() === want)
+                || opts.find((o) => String(o.text || "").toLowerCase().includes(lower) || String(o.value || "").toLowerCase().includes(lower));
+              if (!match) {
+                send({ ok: false, error: "Option '" + want + "' not found in select.", available: opts.slice(0, 15).map((o) => o.text.trim()) });
+                return;
+              }
+              flashEl(target, req.accent, "Selecting " + match.text.trim());
+              target.value = match.value;
+              match.selected = true;
+              target.dispatchEvent(new win.Event("input", { bubbles: true }));
+              target.dispatchEvent(new win.Event("change", { bubbles: true }));
+              send({ ok: true, action: "select_option", ref: req.ref, value: match.value, label: match.text.trim() });
+              return;
+            }
+            send({ ok: false, error: "Target element is not a <select> dropdown (tag: " + target.tagName + "). Use click instead." });
+            return;
+          }
+
+          if (action === "check") {
+            target.scrollIntoView({ block: "center", inline: "nearest" });
+            const lbl = getLabel(target);
+            const cur = target.checked === true || target.getAttribute("aria-checked") === "true";
+            const desired = typeof req.checked === "boolean" ? req.checked : !cur;
+            flashEl(target, req.accent, (desired ? "Checking " : "Unchecking ") + (lbl || req.ref || "box"));
+            if (cur !== desired) {
+              target.click();
+            }
+            const after = target.checked === true || target.getAttribute("aria-checked") === "true";
+            send({ ok: true, action: "check", ref: req.ref, label: lbl, checked: after });
+            return;
+          }
+
           if (action === "click") {
             target.scrollIntoView({ block: "center", inline: "nearest" });
-            flashEl(target, req.accent);
+            const lbl = getLabel(target);
+            flashEl(target, req.accent, "Clicking " + (lbl || req.ref || "element"));
             const evOpts = { bubbles: true, cancelable: true, view: win };
             try { target.dispatchEvent(new win.PointerEvent("pointerdown", evOpts)); } catch {}
             try { target.dispatchEvent(new win.MouseEvent("mousedown", evOpts)); } catch {}
             try { target.dispatchEvent(new win.PointerEvent("pointerup", evOpts)); } catch {}
             try { target.dispatchEvent(new win.MouseEvent("mouseup", evOpts)); } catch {}
             target.click();
-            send({ ok: true, action: "click", ref: req.ref, label: getLabel(target) });
+            send({ ok: true, action: "click", ref: req.ref, label: lbl });
             return;
           }
 
@@ -1512,18 +1856,22 @@
               return;
             }
             target.scrollIntoView({ block: "center", inline: "nearest" });
-            flashEl(target, req.accent);
+            const lbl = getLabel(target);
+            flashEl(target, req.accent, "Typing into " + (lbl || req.ref || "field"));
             target.focus();
-            const text = String(req.text ?? "");
+            const incoming = String(req.text ?? "");
+            const append = Boolean(req.append) || req.clear === false;
+            const prevVal = target.isContentEditable ? String(target.textContent || "") : String(target.value || "");
+            const nextVal = append ? (prevVal + incoming) : incoming;
             if (target.isContentEditable) {
-              target.textContent = text;
+              target.textContent = nextVal;
             } else {
               const proto = target.tagName === "TEXTAREA" ? win.HTMLTextAreaElement.prototype : win.HTMLInputElement.prototype;
               const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
-              if (setter) setter.call(target, text);
-              else target.value = text;
+              if (setter) setter.call(target, nextVal);
+              else target.value = nextVal;
             }
-            target.dispatchEvent(new win.InputEvent("input", { bubbles: true, data: text, inputType: "insertText" }));
+            target.dispatchEvent(new win.InputEvent("input", { bubbles: true, data: incoming, inputType: "insertText" }));
             target.dispatchEvent(new win.Event("change", { bubbles: true }));
             if (req.pressEnter) {
               target.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true, cancelable: true }));
@@ -1532,13 +1880,14 @@
                 try { target.form.requestSubmit(); } catch {}
               }
             }
-            send({ ok: true, action: "type", ref: req.ref, label: getLabel(target), length: text.length });
+            send({ ok: true, action: "type", ref: req.ref, label: lbl, length: nextVal.length });
             return;
           }
 
           if (action === "press_key") {
             const k = String(req.key || "Enter");
             const el = target || doc.activeElement || doc.body;
+            flashEl(el, req.accent, "Pressing " + k);
             el.dispatchEvent(new win.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
             el.dispatchEvent(new win.KeyboardEvent("keyup", { key: k, bubbles: true }));
             send({ ok: true, action: "press_key", key: k });
@@ -1556,6 +1905,33 @@
   let lastPageRefMap = new Map();
   const approvedWebHosts = new Set();
 
+  function getBlockedHosts() {
+    try {
+      const list = JSON.parse(getStrPref("blockedHosts", "[]"));
+      if (!Array.isArray(list)) return [];
+      return list.map((h) => String(h || "").trim().toLowerCase()).filter(Boolean);
+    } catch {
+      return [];
+    }
+  }
+
+  function saveBlockedHosts(list) {
+    const clean = Array.from(new Set(
+      (Array.isArray(list) ? list : [])
+        .map((h) => String(h || "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").split("/")[0])
+        .filter(Boolean)
+    )).slice(0, 60);
+    setStrPref("blockedHosts", JSON.stringify(clean));
+    for (const h of clean) approvedWebHosts.delete(h);
+    return clean;
+  }
+
+  function isHostBlocked(host) {
+    const h = String(host || "").trim().toLowerCase().replace(/^www\./, "");
+    if (!h) return false;
+    return getBlockedHosts().some((b) => h === b || h.endsWith("." + b));
+  }
+
   function isBlockedPageUrl(url) {
     return !url || /^(about|chrome|moz-extension|resource|file|view-source):/i.test(url);
   }
@@ -1566,6 +1942,9 @@
       return { ok: false, error: `Website control is blocked on internal page (${url || "empty"}).` };
     }
     const host = safeHostname(url) || url.slice(0, 48);
+    if (isHostBlocked(host)) {
+      return { ok: false, error: `Website control is permanently blocked on ${host} (Settings → Site Permissions).` };
+    }
     if (approvedWebHosts.has(host)) return { ok: true, host };
 
     if (isMinimized || panel?.state !== "open") restoreFromFab();
@@ -1578,6 +1957,7 @@
     );
     if (choice === true) {
       approvedWebHosts.add(host);
+      if (viewMode === "settings") renderSitePermissionsSettings();
       return { ok: true, host };
     }
     if (choice === "once") {
@@ -1800,11 +2180,23 @@
       case "read_tab_content": return "Reading page content…";
       case "read_folder_content": return `Reading folder "${args.folderName || "active"}"…`;
       case "inspect_page": return "Inspecting webpage elements…";
-      case "capture_tab": return "Capturing visual screenshot…";
+      case "extract_page_data": return `Extracting ${args.kind || "page"} data…`;
+      case "batch_page_actions": {
+        const n = Array.isArray(args.steps) ? args.steps.length : 0;
+        return `Running ${n} batched page action${n === 1 ? "" : "s"}…`;
+      }
+      case "capture_tab": return args.annotate === false ? "Capturing screenshot…" : "Capturing labeled screenshot…";
       case "page_action": {
         if (args.action === "click") return `Clicking ${args.ref || "element"}…`;
+        if (args.action === "click_at") return `Clicking (${args.x ?? 0}, ${args.y ?? 0})…`;
+        if (args.action === "hover") return `Hovering ${args.ref || "element"}…`;
+        if (args.action === "select_option") return `Selecting "${args.value || args.text || "option"}"…`;
+        if (args.action === "check") return `${args.checked === false ? "Unchecking" : "Toggling"} ${args.ref || "box"}…`;
         if (args.action === "type") return `Typing into ${args.ref || "field"}…`;
         if (args.action === "navigate") return `Navigating to ${safeHostname(args.url || "") || "page"}…`;
+        if (args.action === "back") return "Going back…";
+        if (args.action === "forward") return "Going forward…";
+        if (args.action === "reload") return "Reloading tab…";
         if (args.action === "scroll") return `Scrolling ${args.direction || "down"}…`;
         if (args.action === "wait_for") return `Waiting for "${args.text || "dialog"}"…`;
         if (args.action === "wait") return "Waiting for page update…";
@@ -2250,17 +2642,57 @@
         return { summary: `Navigated to ${safeHostname(norm) || norm}`, status: "done", payload: { ok: true, action: "navigate", url: norm } };
       }
 
+      if (action === "back" || action === "forward" || action === "reload") {
+        const verb = action === "back" ? "Go back" : action === "forward" ? "Go forward" : "Reload tab";
+        const perm = await ensureWebControlPermission(tab, `${verb} on current tab`, requestConfirm);
+        if (!perm.ok) {
+          return { summary: perm.cancelled ? "Permission denied" : "Blocked page", status: perm.cancelled ? "cancelled" : "error", payload: perm };
+        }
+        if (panel?.state === "open") minimizeToFab(`${verb}…`);
+        else setFabStatus(`${verb}…`);
+        if (tab !== gBrowser.selectedTab) gBrowser.selectedTab = tab;
+        try {
+          if (action === "back") {
+            if (!tab.linkedBrowser.canGoBack) return { summary: "Cannot go back", status: "error", payload: { ok: false, error: "Tab has no back history." } };
+            tab.linkedBrowser.goBack();
+          } else if (action === "forward") {
+            if (!tab.linkedBrowser.canGoForward) return { summary: "Cannot go forward", status: "error", payload: { ok: false, error: "Tab has no forward history." } };
+            tab.linkedBrowser.goForward();
+          } else {
+            gBrowser.reloadTab(tab);
+          }
+        } catch (err) {
+          return { summary: `${verb} failed`, status: "error", payload: { ok: false, error: String(err) } };
+        }
+        await new Promise((r) => setTimeout(r, 950));
+        const snap = await runPageAgent(tab, { mode: "inspect", maxElements: 60 });
+        if (snap?.ok) lastPageRefMap = new Map((snap.elements || []).map((el) => [el.ref, el]));
+        return {
+          summary: action === "back" ? "Navigated back" : action === "forward" ? "Navigated forward" : "Reloaded tab",
+          status: "done",
+          payload: { ok: true, action, url: tab.linkedBrowser?.currentURI?.spec || "", snapshot: snap?.ok ? snap : undefined }
+        };
+      }
+
       const known = args.ref ? lastPageRefMap.get(args.ref) : null;
       const targetLabel = known?.label || args.ref || "element";
       const actionDesc = action === "click"
         ? `Click "${targetLabel}"`
-        : action === "type"
-          ? `Type "${String(args.text || "").slice(0, 40)}" into "${targetLabel}"`
-          : action === "scroll"
-            ? `Scroll ${args.direction || "down"}`
-            : action === "wait_for"
-              ? `Wait for "${args.text || "dialog"}"`
-              : `Press key "${args.key || "Enter"}"`;
+        : action === "click_at"
+          ? `Click at (${Math.round(Number(args.x) || 0)}, ${Math.round(Number(args.y) || 0)})`
+          : action === "hover"
+            ? `Hover "${targetLabel}"`
+            : action === "select_option"
+              ? `Select "${args.value || args.text || ""}" in "${targetLabel}"`
+              : action === "check"
+                ? `${args.checked === false ? "Uncheck" : "Toggle"} "${targetLabel}"`
+                : action === "type"
+                  ? `Type "${String(args.text || "").slice(0, 40)}" into "${targetLabel}"`
+                  : action === "scroll"
+                    ? `Scroll ${args.direction || "down"}`
+                    : action === "wait_for"
+                      ? `Wait for "${args.text || "dialog"}"`
+                      : `Press key "${args.key || "Enter"}"`;
 
       const perm = await ensureWebControlPermission(tab, actionDesc, requestConfirm);
       if (!perm.ok) {
@@ -2296,9 +2728,15 @@
         action,
         ref: args.ref,
         text: args.text,
+        value: args.value,
+        checked: args.checked,
+        clear: args.clear,
+        append: Boolean(args.append),
         pressEnter: Boolean(args.pressEnter),
         key: args.key,
         direction: args.direction,
+        x: args.x,
+        y: args.y,
         ms: args.ms
       });
       if (!res.ok) return { summary: res.error || `Page ${action} failed`, status: "error", payload: res };
@@ -2320,14 +2758,159 @@
 
       const summary = action === "click"
         ? `Clicked "${(res.label || args.ref || "element").slice(0, 32)}"`
-        : action === "type"
-          ? `Typed into "${(res.label || args.ref || "field").slice(0, 28)}"`
-          : action === "scroll"
-            ? `Scrolled ${res.direction || "down"}${snap?.scroll ? ` (${snap.scroll.percent}%)` : ""}`
-            : action === "wait_for"
-              ? (res.matched ? `Found "${(res.text || "dialog").slice(0, 26)}"` : `Timed out waiting for "${(res.text || "dialog").slice(0, 22)}"`)
-              : `Pressed ${res.key || args.key || "key"}`;
+        : action === "click_at"
+          ? `Clicked (${res.x}, ${res.y})`
+          : action === "hover"
+            ? `Hovered "${(res.label || args.ref || "element").slice(0, 28)}"`
+            : action === "select_option"
+              ? `Selected "${(res.label || args.value || args.text || "").slice(0, 28)}"`
+              : action === "check"
+                ? `${res.checked ? "Checked" : "Unchecked"} "${(res.label || args.ref || "box").slice(0, 26)}"`
+                : action === "type"
+                  ? `Typed into "${(res.label || args.ref || "field").slice(0, 28)}"`
+                  : action === "scroll"
+                    ? `Scrolled ${res.direction || "down"}${snap?.scroll ? ` (${snap.scroll.percent}%)` : ""}`
+                    : action === "wait_for"
+                      ? (res.matched ? `Found "${(res.text || "dialog").slice(0, 26)}"` : `Timed out waiting for "${(res.text || "dialog").slice(0, 22)}"`)
+                      : `Pressed ${res.key || args.key || "key"}`;
       return { summary, status: "done", payload: res };
+    }
+
+    if (name === "batch_page_actions") {
+      if (!config.webControl) {
+        return { summary: "Website Control is disabled in Settings", status: "error", payload: { ok: false, error: "Enable Website Control in Settings to control webpages." } };
+      }
+      const tab = Number.isInteger(args.tabIndex) ? tabs[args.tabIndex] : gBrowser.selectedTab;
+      if (!tab) return { summary: "Tab not found", status: "error", payload: { ok: false, error: "Tab index not found." } };
+      const steps = Array.isArray(args.steps) ? args.steps.slice(0, 8) : [];
+      if (!steps.length) {
+        return { summary: "No batch steps provided", status: "error", payload: { ok: false, error: "steps array is empty." } };
+      }
+
+      const perm = await ensureWebControlPermission(tab, `Run ${steps.length} batched actions (${steps.map((s) => s.action).join(" → ")})`, requestConfirm);
+      if (!perm.ok) {
+        return { summary: perm.cancelled ? "Permission denied" : "Blocked page", status: perm.cancelled ? "cancelled" : "error", payload: perm };
+      }
+
+      if (panel?.state === "open") minimizeToFab(`Running ${steps.length} actions…`);
+      else setFabStatus(`Running ${steps.length} actions…`);
+      if (tab !== gBrowser.selectedTab) gBrowser.selectedTab = tab;
+
+      const results = [];
+      for (let i = 0; i < steps.length; i++) {
+        await waitIfPaused();
+        if (activeAbort?.signal?.aborted) {
+          return { summary: "Batch stopped by user", status: "cancelled", payload: { ok: false, cancelled: true, completed: results } };
+        }
+        const st = steps[i] || {};
+        const act = st.action;
+        setFabStatus(`Step ${i + 1}/${steps.length}: ${act}…`);
+
+        if (act === "wait") {
+          const ms = Math.max(200, Math.min(3000, Number(st.ms) || 600));
+          await new Promise((r) => setTimeout(r, ms));
+          results.push({ step: i + 1, ok: true, action: "wait", ms });
+          continue;
+        }
+
+        if (act === "click" && st.ref) {
+          const known = lastPageRefMap.get(st.ref);
+          const label = known?.label || "";
+          if (label && RISKY_CLICK_RE.test(label)) {
+            if (isMinimized || panel?.state !== "open") restoreFromFab();
+            const approved = await requestConfirm(
+              `Allow clicking "${label}"?`,
+              `Batch step ${i + 1}/${steps.length}\nPage: ${tab.label || "Active tab"}\nAction: click [${st.ref}] "${label}"`,
+              "Allow Click",
+              true
+            );
+            if (!approved) {
+              results.push({ step: i + 1, ok: false, cancelled: true, action: "click", ref: st.ref });
+              return { summary: `Denied step ${i + 1} ("${label}")`, status: "cancelled", payload: { ok: false, cancelled: true, completed: results } };
+            }
+            if (panel?.state === "open") minimizeToFab(`Step ${i + 1}/${steps.length}: click…`);
+          }
+        }
+
+        const r = await runPageAgent(tab, {
+          mode: "act",
+          action: act,
+          ref: st.ref,
+          text: st.text,
+          value: st.value,
+          checked: st.checked,
+          clear: st.clear,
+          append: Boolean(st.append),
+          pressEnter: Boolean(st.pressEnter),
+          key: st.key,
+          direction: st.direction,
+          x: st.x,
+          y: st.y,
+          ms: st.ms
+        });
+        results.push({ step: i + 1, ...r });
+        if (!r.ok) break;
+        if (i < steps.length - 1) {
+          await new Promise((resWait) => setTimeout(resWait, act === "scroll" ? 320 : 180));
+        }
+      }
+
+      await new Promise((r) => setTimeout(r, 260));
+      const snap = await runPageAgent(tab, { mode: "inspect", maxElements: 60 });
+      if (snap?.ok) lastPageRefMap = new Map((snap.elements || []).map((el) => [el.ref, el]));
+      const okCount = results.filter((r) => r.ok).length;
+      const allOk = okCount === steps.length;
+      return {
+        summary: `Completed ${okCount}/${steps.length} batched actions`,
+        status: allOk ? "done" : "error",
+        payload: {
+          ok: allOk,
+          completedCount: okCount,
+          totalSteps: steps.length,
+          results,
+          snapshot: snap?.ok ? {
+            title: snap.title,
+            url: snap.url,
+            hasDialog: snap.hasDialog,
+            scroll: snap.scroll,
+            viewportText: snap.viewportText,
+            elements: snap.elements
+          } : undefined
+        }
+      };
+    }
+
+    if (name === "extract_page_data") {
+      if (!config.webControl) {
+        return { summary: "Website Control is disabled in Settings", status: "error", payload: { ok: false, error: "Enable Website Control in Settings to extract structured page data." } };
+      }
+      const tab = Number.isInteger(args.tabIndex) ? tabs[args.tabIndex] : gBrowser.selectedTab;
+      if (!tab) return { summary: "Tab not found", status: "error", payload: { ok: false, error: "Tab index not found." } };
+      const kind = args.kind || "all";
+      const perm = await ensureWebControlPermission(tab, `Extract ${kind} data from this page`, requestConfirm);
+      if (!perm.ok) {
+        return { summary: perm.cancelled ? "Permission denied" : "Blocked page", status: perm.cancelled ? "cancelled" : "error", payload: perm };
+      }
+      if (tab !== gBrowser.selectedTab) gBrowser.selectedTab = tab;
+      const res = await runPageAgent(tab, {
+        mode: "extract",
+        kind,
+        query: args.query || "",
+        maxItems: args.maxItems || 50
+      });
+      if (!res.ok) return { summary: "Data extraction failed", status: "error", payload: res };
+      addSource({ title: res.title || tab.label, url: res.url, tab });
+      const countInfo = kind === "tables" ? `${res.tables?.length || 0} tables`
+        : kind === "links" ? `${res.links?.length || 0} links`
+        : kind === "headings" ? `${res.headings?.length || 0} headings`
+        : kind === "images" ? `${res.images?.length || 0} images`
+        : kind === "selection" ? `${(res.selection || "").length} chars`
+        : `${res.tables?.length || 0} tables · ${res.links?.length || 0} links`;
+      return {
+        summary: `Extracted ${kind} (${countInfo})`,
+        status: "done",
+        payload: res
+      };
     }
 
     if (name === "capture_tab") {
@@ -2339,20 +2922,49 @@
       }
       const tab = Number.isInteger(args.tabIndex) ? tabs[args.tabIndex] : gBrowser.selectedTab;
       if (!tab) return { summary: "Tab not found", status: "error", payload: { ok: false, error: "Tab index not found." } };
-      const perm = await ensureWebControlPermission(tab, "Capture visual screenshot of this tab", requestConfirm);
+      const annotate = args.annotate !== false;
+      const perm = await ensureWebControlPermission(tab, annotate ? "Capture visual screenshot with Set-of-Mark element badges" : "Capture visual screenshot of this tab", requestConfirm);
       if (!perm.ok) {
         return { summary: perm.cancelled ? "Screenshot denied" : "Blocked page", status: perm.cancelled ? "cancelled" : "error", payload: perm };
       }
-      if (panel?.state === "open") minimizeToFab("Capturing screenshot…");
-      else setFabStatus("Capturing screenshot…");
+      if (panel?.state === "open") minimizeToFab(annotate ? "Capturing labeled screenshot…" : "Capturing screenshot…");
+      else setFabStatus(annotate ? "Capturing labeled screenshot…" : "Capturing screenshot…");
       if (tab !== gBrowser.selectedTab) gBrowser.selectedTab = tab;
-      await new Promise((r) => setTimeout(r, 140));
-      const shot = await captureTabScreenshot(tab);
-      if (!shot.ok) return { summary: "Screenshot failed", status: "error", payload: shot };
+
+      let somRes = null;
+      let shot = null;
+      try {
+        if (annotate) {
+          somRes = await runPageAgent(tab, { mode: "som_show", maxElements: 55 });
+          if (somRes?.ok && Array.isArray(somRes.elements)) {
+            lastPageRefMap = new Map(somRes.elements.map((el) => [el.ref, el]));
+          }
+          await new Promise((r) => setTimeout(r, 120));
+        } else {
+          await new Promise((r) => setTimeout(r, 120));
+        }
+        shot = await captureTabScreenshot(tab);
+      } finally {
+        if (annotate) {
+          try { await runPageAgent(tab, { mode: "som_clear" }); } catch {}
+        }
+      }
+
+      if (!shot?.ok) return { summary: "Screenshot failed", status: "error", payload: shot || { ok: false, error: "Screenshot failed." } };
       return {
-        summary: `Captured screenshot (${shot.width}×${shot.height})`,
+        summary: `Captured ${annotate ? "labeled " : ""}screenshot (${shot.width}×${shot.height}${somRes?.count ? ` · ${somRes.count} badges` : ""})`,
         status: "done",
-        payload: { ok: true, title: shot.title, url: shot.url, width: shot.width, height: shot.height, note: "Screenshot attached in the next user message." },
+        payload: {
+          ok: true,
+          title: shot.title,
+          url: shot.url,
+          width: shot.width,
+          height: shot.height,
+          annotated: annotate,
+          elements: somRes?.ok ? somRes.elements : undefined,
+          scroll: somRes?.ok ? somRes.scroll : undefined,
+          note: "Screenshot attached in the next user message."
+        },
         screenshot: shot
       };
     }
@@ -2404,7 +3016,8 @@
       let errMsg = errText.slice(0, 240);
       try {
         const parsed = JSON.parse(errText);
-        errMsg = parsed?.error?.message || parsed?.message || errMsg;
+        const rawMeta = parsed?.error?.metadata?.raw;
+        errMsg = rawMeta || parsed?.error?.message || parsed?.message || errMsg;
       } catch {}
       throw new Error(`API Error (${res.status}): ${errMsg}`);
     }
@@ -2552,16 +3165,21 @@
   let selectedPanelMove = "movable";
   let selectedWebControl = true;
   let customCmdsList;
+  let approvedSitesList;
+  let blockedSitesList;
   let fabWrap;
   let fabBtn;
   let fabStatusWrap;
   let fabStatusText;
+  let fabPauseBtn;
 
   // Runtime State
   let conversation = [];
   let attachedContexts = [];
   let pendingUndoNotes = [];
   let isBusy = false;
+  let isPaused = false;
+  let pauseResolvers = [];
   let isMinimized = false;
   let viewMode = "home"; // "home" | "chat" | "settings"
   let menuMode = null; // null | "slash" | "mention" | "model"
@@ -3272,8 +3890,36 @@
 
   // ---------------- Scroll & Busy Helpers ----------------
 
+  function setPaused(paused) {
+    isPaused = Boolean(paused) && isBusy;
+    if (fabWrap) fabWrap.classList.toggle("zac-fab-paused", isPaused);
+    if (fabPauseBtn) {
+      fabPauseBtn.replaceChildren(
+        icon(isPaused ? "play" : "pause", 10),
+        make("span", { text: isPaused ? "Resume" : "Pause" })
+      );
+      fabPauseBtn.title = isPaused ? "Resume AI automation" : "Pause & take over manually";
+    }
+    if (isPaused) {
+      setFabStatus("Paused · Take over");
+    } else if (pauseResolvers.length) {
+      const list = pauseResolvers.splice(0, pauseResolvers.length);
+      for (const resolve of list) {
+        try { resolve(); } catch {}
+      }
+    }
+  }
+
+  function waitIfPaused() {
+    if (!isPaused || activeAbort?.signal?.aborted) return Promise.resolve();
+    return new Promise((resolve) => {
+      pauseResolvers.push(resolve);
+    });
+  }
+
   function setBusy(busy) {
     isBusy = busy;
+    if (!busy) setPaused(false);
     sendBtn.replaceChildren(icon(busy ? "stop" : "arrowUp", 14));
     sendBtn.title = busy ? "Stop generating (Esc twice)" : "Send (Enter)";
     sendBtn.classList.toggle("zac-send-stop", busy);
@@ -3328,14 +3974,25 @@
     fabStatusWrap = make("div", { class: "zac-fab-status" });
     fabStatusWrap.style.display = "none";
     fabStatusText = make("span", { class: "zac-fab-status-text", text: "" });
+
+    fabPauseBtn = make("button", { class: "zac-fab-pause", type: "button", title: "Pause & take over manually" });
+    fabPauseBtn.append(icon("pause", 10), make("span", { text: "Pause" }));
+    fabPauseBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (!isBusy) return;
+      setPaused(!isPaused);
+      if (!isPaused) setFabStatus("Resuming…");
+    }, { signal: instanceAbort.signal });
+
     const fabStopBtn = make("button", { class: "zac-fab-stop", type: "button", title: "Stop AI" });
     fabStopBtn.append(icon("stop", 10), make("span", { text: "Stop" }));
     fabStopBtn.addEventListener("click", (e) => {
       e.stopPropagation();
+      setPaused(false);
       if (isBusy && activeAbort) activeAbort.abort();
       setFabStatus("");
     }, { signal: instanceAbort.signal });
-    fabStatusWrap.append(fabStatusText, fabStopBtn);
+    fabStatusWrap.append(fabStatusText, fabPauseBtn, fabStopBtn);
 
     fabBtn = make("button", { class: "zac-fab-btn", type: "button", title: `Zen AI Commander (${getConfig().shortcut})` });
     fabBtn.append(icon("sparkle", 18));
@@ -3737,6 +4394,7 @@
   // ---------------- Conversation Execution Engine ----------------
 
   function clearConversation() {
+    setPaused(false);
     if (isBusy && activeAbort) activeAbort.abort();
     resolveConfirm(false);
     closeMenu();
@@ -3851,6 +4509,8 @@
       const maxRounds = config.webControl ? MAX_WEB_TOOL_ROUNDS : MAX_TOOL_ROUNDS;
 
       for (let round = 0; round < maxRounds; round++) {
+        await waitIfPaused();
+        if (activeAbort?.signal?.aborted) break;
         let renderScheduled = false;
         let roundDone = false;
         let rafId = null;
@@ -3902,6 +4562,8 @@
 
         const pendingScreenshots = [];
         for (const call of assistantMsg.tool_calls) {
+          await waitIfPaused();
+          if (activeAbort?.signal?.aborted) break;
           const fnName = call?.function?.name || "";
           let parsedArgs = {};
           try {
@@ -4012,6 +4674,7 @@
     updateModelSelectorUI();
     applyThemeAccent();
     renderCustomCommandsSettings();
+    renderSitePermissionsSettings();
   }
 
   function closeModelDropdown() {
@@ -4106,6 +4769,52 @@
       setTimeout(() => modelSearchInput.focus(), 0);
     }
     renderModelDropdown(initialQuery);
+  }
+
+  function renderSitePermissionsSettings() {
+    if (approvedSitesList) {
+      const hosts = Array.from(approvedWebHosts);
+      approvedSitesList.replaceChildren();
+      if (!hosts.length) {
+        approvedSitesList.append(make("span", { class: "zac-custom-empty", text: "No session-approved sites yet." }));
+      } else {
+        for (const host of hosts) {
+          const chip = make("span", { class: "zac-site-chip zac-site-approved" });
+          chip.append(make("span", { text: host }));
+          const rm = make("button", { class: "zac-chip-rm", type: "button", title: `Revoke ${host}` });
+          rm.append(icon("close", 10));
+          rm.addEventListener("click", () => {
+            approvedWebHosts.delete(host);
+            renderSitePermissionsSettings();
+            showToast(`Revoked ${host}`);
+          });
+          chip.append(rm);
+          approvedSitesList.append(chip);
+        }
+      }
+    }
+
+    if (blockedSitesList) {
+      const blocked = getBlockedHosts();
+      blockedSitesList.replaceChildren();
+      if (!blocked.length) {
+        blockedSitesList.append(make("span", { class: "zac-custom-empty", text: "No blocked domains. Add banking or private sites below." }));
+      } else {
+        for (const host of blocked) {
+          const chip = make("span", { class: "zac-site-chip zac-site-blocked" });
+          chip.append(icon("shield", 10), make("span", { text: host }));
+          const rm = make("button", { class: "zac-chip-rm", type: "button", title: `Unblock ${host}` });
+          rm.append(icon("close", 10));
+          rm.addEventListener("click", () => {
+            saveBlockedHosts(getBlockedHosts().filter((h) => h !== host));
+            renderSitePermissionsSettings();
+            showToast(`Unblocked ${host}`);
+          });
+          chip.append(rm);
+          blockedSitesList.append(chip);
+        }
+      }
+    }
   }
 
   function renderCustomCommandsSettings() {
@@ -4717,6 +5426,48 @@
 
     customCmdsCard.append(customHead, customCmdsList, addForm);
 
+    // ---- Site Permissions & Blocklist Card ----
+    const sitePermCard = make("div", { class: "zac-appear-card zac-site-card" });
+    const sitePermHead = make("div", { class: "zac-appear-head" });
+    sitePermHead.append(make("span", { class: "zac-appear-title", text: "Website Control Permissions" }));
+    const clearApprovedBtn = make("button", { class: "zac-reset-btn", type: "button", title: "Revoke all session-approved sites" });
+    clearApprovedBtn.append(icon("refresh", 11), make("span", { text: "Revoke All" }));
+    clearApprovedBtn.addEventListener("click", () => {
+      approvedWebHosts.clear();
+      renderSitePermissionsSettings();
+      showToast("Revoked all session site permissions");
+    });
+    sitePermHead.append(clearApprovedBtn);
+
+    const approvedBlock = make("div", { class: "zac-appear-block" });
+    approvedBlock.append(make("span", { class: "zac-field-label", text: "Approved This Session" }));
+    approvedSitesList = make("div", { class: "zac-site-chips" });
+    approvedBlock.append(approvedSitesList);
+
+    const blockedBlock = make("div", { class: "zac-appear-block" });
+    blockedBlock.append(make("span", { class: "zac-field-label", text: "Blocked Domains (Never Automate)" }));
+    blockedSitesList = make("div", { class: "zac-site-chips" });
+    const blockForm = make("div", { class: "zac-custom-form-bot" });
+    const blockHostInput = make("input", { class: "zac-input", type: "text", placeholder: "e.g. paypal.com, mail.google.com" });
+    const addBlockBtn = make("button", { class: "zac-btn zac-btn-outline zac-custom-add-btn", type: "button" });
+    addBlockBtn.append(icon("shield", 12), make("span", { text: "Block" }));
+    const doAddBlock = () => {
+      const raw = blockHostInput.value.trim();
+      if (!raw) return;
+      const parts = raw.split(/[,\s]+/).filter(Boolean);
+      const next = saveBlockedHosts([...getBlockedHosts(), ...parts]);
+      blockHostInput.value = "";
+      renderSitePermissionsSettings();
+      showToast(`Blocked ${parts.length} domain${parts.length === 1 ? "" : "s"} (${next.length} total)`);
+    };
+    addBlockBtn.addEventListener("click", doAddBlock);
+    blockHostInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); doAddBlock(); }
+    });
+    blockForm.append(blockHostInput, addBlockBtn);
+    blockedBlock.append(blockedSitesList, blockForm);
+    sitePermCard.append(sitePermHead, approvedBlock, blockedBlock);
+
     const setFooter = make("div", { class: "zac-settings-footer" });
     const saveBtn = make("button", { class: "zac-btn zac-btn-primary zac-btn-full", type: "button", text: "Save Settings" });
     saveBtn.addEventListener("click", saveSettings);
@@ -4729,7 +5480,7 @@
     });
     setFooter.append(saveBtn, cancelBtn);
 
-    settingsView.append(setTop, grid, connRow, appearCard, customCmdsCard, setFooter);
+    settingsView.append(setTop, grid, connRow, appearCard, sitePermCard, customCmdsCard, setFooter);
 
     // ---- Confirmation Slot ----
     confirmSlot = make("div", { class: "zac-confirm-slot" });
@@ -4892,8 +5643,12 @@
     sendBtn = make("button", { class: "zac-send-btn", type: "button", title: "Send (Enter)" });
     sendBtn.append(icon("arrowUp", 14));
     sendBtn.addEventListener("click", () => {
-      if (isBusy && activeAbort) activeAbort.abort();
-      else runUserPrompt(promptInput.value);
+      if (isBusy && activeAbort) {
+        setPaused(false);
+        activeAbort.abort();
+      } else {
+        runUserPrompt(promptInput.value);
+      }
     });
 
     composerBar.append(composerLeft, sendBtn);
