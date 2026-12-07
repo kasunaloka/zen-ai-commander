@@ -120,7 +120,7 @@
     { id: "agent", icon: "cpu", label: "Web Agent (Comet)", sub: "/agent <goal> — autonomously navigate & act on websites", action: "agent", requiresArg: true },
     { id: "compare", icon: "columns", label: "Compare open tabs", sub: "Synthesize & compare open tabs in a table", prompt: "List my open tabs, read the relevant comparison pages using read_tab_content, and present a clear side-by-side comparison table." },
     { id: "fill", icon: "terminal", label: "Fill form from tabs", sub: "Fill active page inputs using open tab context", prompt: "Inspect the form fields on the active tab using inspect_page, gather any relevant user/source details from my open tabs if needed, and fill out the form carefully (confirming before submitting)." },
-    { id: "group", icon: "layers", label: "Auto-group tabs", sub: "Sort loose tabs into colored folders", prompt: "Group my ungrouped open tabs into clean Zen folders by topic with fitting colors and icons." },
+    { id: "group", icon: "layers", label: "Auto-group tabs", sub: "Sort loose tabs into existing or new folders", prompt: "Organize my ungrouped open tabs: FIRST add any loose tab that matches an existing Zen folder's topic into that exact existing folder using group_tabs, and only create new colored folders with icons for topics that don't fit any existing folder." },
     { id: "dupes", icon: "trash", label: "Close duplicates", sub: "Find and close repeated tabs", prompt: "Find and close duplicate open tabs." },
     { id: "sleep", icon: "moon", label: "Sleep all tabs", sub: "Unload inactive tabs to free RAM", action: "sleep" },
     { id: "split", icon: "columns", label: "Split View", sub: "Tile tabs side-by-side (or unsplit)", action: "split" },
@@ -167,7 +167,7 @@
     "2. Check the open tabs list in context before referencing tab indices.",
     "3. When asked to open multiple tabs (e.g., 'YouTube tabs 5k open karanna'), call open_tabs with url and count.",
     "4. When asked to summarize the active tab, a specific tab, or a folder, call read_tab_content or read_folder_content first, then write a crisp Markdown summary.",
-    "5. When grouping tabs with group_tabs or open_tabs(groupName), ALWAYS pick a short folder name, a hex color (#A8BCFF, #FFB078, #8AEB82, #FF8989, #CC96FC, #80DDE2, #FFDC72), and a matching icon id from: folder, home, briefcase, code, chat, star, heart, gamepad, music, video, book, cart, globe, bolt, flame, shield, rocket, sparkles, pin, coffee, terminal, bookmark, mail, cloud, database, cpu, palette, camera, headphones, tv, dollar, map, users, wrench, tree, leaf, sun, moon, mountain, droplet, flower.",
+    "5. When grouping tabs with group_tabs or open_tabs(groupName), FIRST check the existing Zen Folders listed in Current Browser Context. If a loose tab belongs to an existing folder's category/topic, call group_tabs with that EXACT existing folder name so the tab is added into the existing folder instead of creating a duplicate. Only create a new folder when no existing folder fits; pick a short folder name, a hex color (#A8BCFF, #FFB078, #8AEB82, #FF8989, #CC96FC, #80DDE2, #FFDC72), and a matching icon id from: folder, home, briefcase, code, chat, star, heart, gamepad, music, video, book, cart, globe, bolt, flame, shield, rocket, sparkles, pin, coffee, terminal, bookmark, mail, cloud, database, cpu, palette, camera, headphones, tv, dollar, map, users, wrench, tree, leaf, sun, moon, mountain, droplet, flower.",
     "6. Never invent page contents if reading failed — state clearly what could not be read.",
     "7. If the user message has an [Attached context] block, those tabs/folders are the target of the request. Read them with tools when you need their content.",
     "8. A [Note] at the start of a user message describes actions the user undid manually; trust the fresh browser context over earlier tool results.",
@@ -933,6 +933,7 @@
     const webControl = getBoolPref("webControl", true);
     const fallbackModel = getStrPref("fallbackModel", "").trim();
     const sidebarDock = getBoolPref("sidebarDock", false);
+    const sidebarSide = getStrPref("sidebarSide", "right") === "left" ? "left" : "right";
     const pageAware = getBoolPref("pageAware", true);
     const voiceEnabled = getBoolPref("voiceEnabled", true);
     const voiceAutoSpeak = getBoolPref("voiceAutoSpeak", true);
@@ -951,7 +952,7 @@
     const customInstructions = getStrPref("customInstructions", "").trim();
     const showSidebarController = getBoolPref("showSidebarController", true);
     return {
-      providerKey, preset, baseUrl, model, fallbackModel, sidebarDock, pageAware,
+      providerKey, preset, baseUrl, model, fallbackModel, sidebarDock, sidebarSide, pageAware,
       voiceEnabled, voiceAutoSpeak, voiceSpeakAll, voiceName, voiceEngine, voiceSilenceMs, voiceShortcut,
       aiPersona, responseLang, temperature, maxAgentSteps, customInstructions, showSidebarController,
       apiKey, shortcut, confirmThreshold, accent, bgColor, fontSize, iconSize, uiSize, panelMove, webControl
@@ -1136,6 +1137,7 @@
         uiSize: cfg.uiSize,
         panelMove: cfg.panelMove,
         sidebarDock: cfg.sidebarDock,
+        sidebarSide: cfg.sidebarSide,
         showSidebarController: cfg.showSidebarController,
         pageAware: cfg.pageAware,
         webControl: cfg.webControl,
@@ -1164,7 +1166,7 @@
       throw new Error("Invalid Zen AI Commander backup file.");
     }
     const s = obj.settings;
-    const strKeys = ["provider", "baseUrl", "model", "fallbackModel", "shortcut", "voiceShortcut", "accent", "bgColor", "uiSize", "panelMove", "voiceName", "voiceEngine", "aiPersona", "responseLang", "customInstructions"];
+    const strKeys = ["provider", "baseUrl", "model", "fallbackModel", "shortcut", "voiceShortcut", "accent", "bgColor", "uiSize", "panelMove", "sidebarSide", "voiceName", "voiceEngine", "aiPersona", "responseLang", "customInstructions"];
     for (const k of strKeys) {
       if (typeof s[k] === "string") setStrPref(k, s[k]);
     }
@@ -1665,9 +1667,72 @@
     } catch {}
   }
 
+  function findExistingZenFolderByName(name, refTab = null) {
+    const norm = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9\u0D80-\u0DFF]+/g, " ").trim();
+    const target = norm(name);
+    if (!target) return null;
+    const refWs = refTab?.getAttribute?.("zen-workspace-id") || null;
+    const folders = Array.from(document.querySelectorAll("zen-folder, tab-group"));
+    const scored = [];
+    for (const f of folders) {
+      const lbl = norm(getFolderLabel(f));
+      if (!lbl) continue;
+      let score = 0;
+      if (lbl === target) score = 3;
+      else if (lbl.includes(target) || target.includes(lbl)) score = 1;
+      if (!score) continue;
+      const fWs = f.getAttribute?.("zen-workspace-id") || f.querySelector?.(".tabbrowser-tab")?.getAttribute?.("zen-workspace-id") || null;
+      if (refWs && fWs && fWs !== refWs) continue;
+      if (refWs && fWs === refWs) score += 2;
+      scored.push({ folder: f, score });
+    }
+    scored.sort((a, b) => b.score - a.score);
+    return scored[0]?.folder || null;
+  }
+
+  function addTabsToExistingZenFolder(folder, tabs) {
+    const toAdd = tabs.filter((t) => t && !t.closing && t.closest?.("zen-folder, tab-group") !== folder);
+    if (!toAdd.length) return true;
+    try {
+      if (typeof folder.addTabs === "function") {
+        folder.addTabs(toAdd);
+        return true;
+      }
+    } catch {}
+    try {
+      if (typeof gZenFolders !== "undefined" && typeof gZenFolders.addTabsToFolder === "function") {
+        gZenFolders.addTabsToFolder(toAdd, folder);
+        return true;
+      }
+    } catch {}
+    try {
+      let movedAny = false;
+      for (const tab of toAdd) {
+        if (typeof gBrowser.moveTabToGroup === "function") {
+          gBrowser.moveTabToGroup(tab, folder);
+          movedAny = true;
+        } else if (typeof folder.appendChild === "function") {
+          const container = folder.querySelector?.(".zen-folder-tabs, .tab-group-container") || folder;
+          container.appendChild(tab);
+          movedAny = true;
+        }
+      }
+      if (movedAny) return true;
+    } catch {}
+    return false;
+  }
+
   function createZenFolderForTabs(tabs, name, color, iconVal) {
     const validTabs = tabs.filter((t) => t && !t.closing);
     if (!validTabs.length) return null;
+
+    // First check if a matching Zen folder already exists in the current workspace — merge into it instead of duplicating!
+    const existing = findExistingZenFolderByName(name, validTabs[0]);
+    if (existing && addTabsToExistingZenFolder(existing, validTabs)) {
+      existing.__zacReused = true;
+      return existing;
+    }
+
     let folder = null;
 
     try {
@@ -1692,6 +1757,7 @@
     }
 
     if (folder) {
+      folder.__zacReused = false;
       // Apply synchronously so MutationObserver sees ztgc-skip-prompt + saved pref right away,
       // and re-sync after 120ms in case Zen finalizes folder.id asynchronously.
       applyZtgcStyle(folder, color, iconVal);
@@ -3413,12 +3479,23 @@
       if (!folder) {
         return { summary: "Zen folder API unavailable", status: "error", payload: { ok: false, error: "Zen folder API unavailable." } };
       }
+      const reused = Boolean(folder.__zacReused);
+      const actualName = getFolderLabel(folder) || folderName;
       return {
-        summary: `Grouped ${targetTabs.length} tabs → "${folderName}"`,
+        summary: reused
+          ? `Added ${targetTabs.length} tab${targetTabs.length === 1 ? "" : "s"} → existing "${actualName}"`
+          : `Grouped ${targetTabs.length} tabs → "${actualName}"`,
         status: "done",
-        payload: { ok: true, folderName, tabCount: targetTabs.length, color: args.color || null, icon: args.icon || null },
+        payload: { ok: true, folderName: actualName, reused, tabCount: targetTabs.length, color: args.color || null, icon: args.icon || null },
         undo: () => {
           try {
+            if (reused) {
+              if (typeof gBrowser.ungroupTab === "function") {
+                for (const t of targetTabs) gBrowser.ungroupTab(t);
+                return true;
+              }
+              return false;
+            }
             if (typeof folder.ungroupTabs === "function") { folder.ungroupTabs(); return true; }
             if (typeof gBrowser.ungroupTab === "function") {
               for (const t of targetTabs) gBrowser.ungroupTab(t);
@@ -7504,7 +7581,9 @@
     if (tempVal) tempVal.textContent = Number(cfg.temperature ?? 0.3).toFixed(1);
     if (maxStepsInput) maxStepsInput.value = String(cfg.maxAgentSteps || 40);
     if (customInstInput) customInstInput.value = cfg.customInstructions || "";
-    if (dockDefaultSelect) dockDefaultSelect.value = cfg.sidebarDock ? "sidebar" : "popup";
+    if (dockDefaultSelect) {
+      dockDefaultSelect.value = cfg.sidebarDock ? (cfg.sidebarSide === "left" ? "left" : "right") : "popup";
+    }
     if (showSidebarCtrlSelect) showSidebarCtrlSelect.value = cfg.showSidebarController ? "show" : "hide";
     renderMemorySettings();
 
@@ -7844,8 +7923,12 @@
     if (maxStepsInput) setIntPref("maxAgentSteps", Math.max(15, Math.min(60, Number(maxStepsInput.value) || 40)));
     if (customInstInput) setStrPref("customInstructions", customInstInput.value.trim());
     if (dockDefaultSelect) {
-      const wantDock = dockDefaultSelect.value === "sidebar";
-      if (wantDock !== getConfig().sidebarDock) setCommanderDockMode(wantDock, true);
+      const val = dockDefaultSelect.value;
+      const wantDock = val === "left" || val === "right";
+      const wantSide = val === "left" ? "left" : "right";
+      if (wantDock !== getConfig().sidebarDock || (wantDock && wantSide !== getConfig().sidebarSide)) {
+        setCommanderDockMode(wantDock, true, wantSide);
+      }
     }
     if (showSidebarCtrlSelect) {
       const showCtrl = showSidebarCtrlSelect.value !== "hide";
@@ -7946,12 +8029,19 @@
     minBtn.append(icon("minus", 14));
     minBtn.addEventListener("click", () => minimizeToFab());
 
-    dockBtn = make("button", { class: "zac-icon-btn", type: "button", title: "Dock as Right Sidebar (Dia / Comet mode)" });
+    dockBtn = make("button", { class: "zac-icon-btn", type: "button", title: "Dock as Left/Right Sidebar (Shift+Click flips Left/Right)" });
     dockBtn.append(icon("columns", 14));
-    dockBtn.addEventListener("click", () => {
+    dockBtn.addEventListener("click", (e) => {
+      if (e.shiftKey && getConfig().sidebarDock) {
+        const nextSide = getConfig().sidebarSide === "left" ? "right" : "left";
+        setCommanderDockMode(true, true, nextSide);
+        showToast(`Docked as ${nextSide === "left" ? "Left" : "Right"} Sidebar`);
+        return;
+      }
       const next = !getConfig().sidebarDock;
-      setCommanderDockMode(next, true);
-      showToast(next ? "Docked as Right Sidebar" : "Switched to Floating Popup");
+      const side = getConfig().sidebarSide;
+      setCommanderDockMode(next, true, side);
+      showToast(next ? `Docked as ${side === "left" ? "Left" : "Right"} Sidebar` : "Switched to Floating Popup");
     });
 
     gearBtn = make("button", { class: "zac-icon-btn", type: "button", title: "Settings" });
@@ -8630,7 +8720,8 @@
     dockDefaultSelect = make("select", { class: "zac-input zac-select" });
     dockDefaultSelect.append(
       make("option", { value: "popup", text: "Floating Popup" }),
-      make("option", { value: "sidebar", text: "Docked Right Sidebar (Dia/Comet)" })
+      make("option", { value: "right", text: "Docked Right Sidebar" }),
+      make("option", { value: "left", text: "Docked Left Sidebar" })
     );
     showSidebarCtrlSelect = make("select", { class: "zac-input zac-select" });
     showSidebarCtrlSelect.append(
@@ -9039,8 +9130,41 @@
     }
   }
 
+  function placeSidebarHost(side = null) {
+    if (!sidebarHost || !sidebarSplitter) return;
+    const browserBox = document.getElementById("browser") || document.getElementById("tabbrowser-tabbox")?.parentNode;
+    if (!browserBox) return;
+    const useSide = (side || getConfig().sidebarSide) === "left" ? "left" : "right";
+    const tabbox = document.getElementById("tabbrowser-tabbox");
+
+    sidebarHost.classList.toggle("zac-sidebar-left", useSide === "left");
+    sidebarSplitter.classList.toggle("zac-splitter-left", useSide === "left");
+    shell?.classList.toggle("zac-docked-left", useSide === "left");
+
+    if (useSide === "left") {
+      sidebarSplitter.removeAttribute("resizebefore");
+      sidebarSplitter.setAttribute("resizeafter", "closest");
+      if (tabbox && tabbox.parentNode === browserBox) {
+        tabbox.before(sidebarHost, sidebarSplitter);
+      } else {
+        browserBox.prepend(sidebarHost, sidebarSplitter);
+      }
+    } else {
+      sidebarSplitter.removeAttribute("resizeafter");
+      sidebarSplitter.setAttribute("resizebefore", "closest");
+      if (tabbox && tabbox.parentNode === browserBox) {
+        tabbox.after(sidebarSplitter, sidebarHost);
+      } else {
+        browserBox.append(sidebarSplitter, sidebarHost);
+      }
+    }
+  }
+
   function ensureSidebarHost() {
-    if (sidebarHost && sidebarHost.isConnected) return sidebarHost;
+    if (sidebarHost && sidebarHost.isConnected) {
+      placeSidebarHost();
+      return sidebarHost;
+    }
     for (const stale of document.querySelectorAll(`#${SIDEBAR_HOST_ID}, #${SIDEBAR_SPLITTER_ID}`)) {
       stale.remove?.();
     }
@@ -9050,7 +9174,6 @@
     sidebarSplitter = document.createXULElement("splitter");
     sidebarSplitter.id = SIDEBAR_SPLITTER_ID;
     sidebarSplitter.className = "zac-sidebar-splitter";
-    sidebarSplitter.setAttribute("resizebefore", "closest");
     sidebarSplitter.hidden = true;
 
     sidebarHost = document.createXULElement("vbox");
@@ -9059,23 +9182,23 @@
     sidebarHost.hidden = true;
     sidebarHost.style.width = `${getEffectivePanelWidth()}px`;
 
-    const tabbox = document.getElementById("tabbrowser-tabbox");
-    if (tabbox && tabbox.parentNode === browserBox) {
-      tabbox.after(sidebarSplitter, sidebarHost);
-    } else {
-      browserBox.append(sidebarSplitter, sidebarHost);
-    }
+    browserBox.append(sidebarSplitter, sidebarHost);
+    placeSidebarHost();
     return sidebarHost;
   }
 
-  function setCommanderDockMode(docked, openAfter = false) {
+  function setCommanderDockMode(docked, openAfter = false, sideOverride = null) {
     setBoolPref("sidebarDock", Boolean(docked));
+    if (sideOverride === "left" || sideOverride === "right") {
+      setStrPref("sidebarSide", sideOverride);
+    }
     if (!panel || !panel.isConnected) buildPanel();
     if (!shell) return;
 
     if (docked) {
       const host = ensureSidebarHost();
       if (!host) return;
+      placeSidebarHost(sideOverride || getConfig().sidebarSide);
       if (panel?.state === "open") {
         try { panel.hidePopup(); } catch {}
       }
@@ -9083,6 +9206,9 @@
       if (shell.parentNode !== host) host.append(shell);
       host.style.width = `${getEffectivePanelWidth()}px`;
       if (dockBtn) dockBtn.classList.add("active");
+      if (dockDefaultSelect) {
+        dockDefaultSelect.value = (sideOverride || getConfig().sidebarSide) === "left" ? "left" : "right";
+      }
       if (openAfter) {
         isSidebarOpen = true;
         host.hidden = false;
@@ -9096,9 +9222,10 @@
       isSidebarOpen = false;
       if (sidebarHost) sidebarHost.hidden = true;
       if (sidebarSplitter) sidebarSplitter.hidden = true;
-      shell.classList.remove("zac-docked");
+      shell.classList.remove("zac-docked", "zac-docked-left");
       if (shell.parentNode !== panel) panel.append(shell);
       if (dockBtn) dockBtn.classList.remove("active");
+      if (dockDefaultSelect) dockDefaultSelect.value = "popup";
       if (openAfter) openCommander(true);
     }
   }

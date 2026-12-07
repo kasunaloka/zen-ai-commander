@@ -2835,6 +2835,12 @@
   background: color-mix(in srgb, var(--zac-accent, #8b7cff) 45%, transparent);
 }
 
+#zac-sidebar-splitter.zac-sidebar-splitter.zac-splitter-left {
+  border-left: none;
+  border-right: 1.5px solid color-mix(in srgb, var(--zac-accent, #8b7cff) 62%, rgba(255, 255, 255, 0.12));
+  box-shadow: 2px 0 14px color-mix(in srgb, var(--zac-accent, #8b7cff) 36%, transparent);
+}
+
 #zac-sidebar-host.zac-sidebar-host {
   min-width: 320px;
   max-width: 680px;
@@ -2859,6 +2865,17 @@
   border: none !important;
   box-shadow: none !important;
   flex: 1 1 auto;
+}
+
+.zac-shell.zac-docked .zac-scroller,
+.zac-shell.zac-docked.zac-expanded .zac-scroller,
+.zac-shell.zac-docked .zac-settings {
+  max-height: none;
+}
+
+.zac-shell.zac-docked .zac-home {
+  flex: 1 1 auto;
+  max-height: none;
 }
 
 .zac-shell.zac-docked .zac-drag-pill {
