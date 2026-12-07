@@ -295,7 +295,8 @@ test("Voice engine, free neural TTS & animated dot-circle orb helpers exist clea
   assert(ucSource.includes("function toggleVoiceInput("), "Missing toggleVoiceInput");
   assert(ucSource.includes("function stopVoiceAll("), "Missing stopVoiceAll");
   assert(ucSource.includes("gemini-2.5-flash-preview-tts"), "Missing free Gemini neural TTS model");
-  assert(ucSource.includes("function synthesizeFreeGoogleTtsBlobs("), "Missing zero-key free Google TTS fallback");
+  assert(ucSource.includes("function synthesizeFreeGoogleTtsChunk("), "Missing zero-key free Google TTS fallback");
+  assert(ucSource.includes("function playPipelinedTts("), "Missing pipelined low-latency TTS player");
   assert(cssSource.includes("@keyframes zac-orb-spin"), "Missing dot-circle orb keyframes");
 
   const stripMatch = ucSource.match(/function stripMarkdownForSpeech\(md\) \{[\s\S]*?\n  \}/);

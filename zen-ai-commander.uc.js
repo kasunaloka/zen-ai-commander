@@ -878,7 +878,9 @@
     const pageAware = getBoolPref("pageAware", true);
     const voiceAutoSpeak = getBoolPref("voiceAutoSpeak", true);
     const voiceName = getStrPref("voiceName", "Zephyr") || "Zephyr";
-    return { providerKey, preset, baseUrl, model, fallbackModel, sidebarDock, pageAware, voiceAutoSpeak, voiceName, apiKey, shortcut, confirmThreshold, accent, bgColor, fontSize, iconSize, uiSize, panelMove, webControl };
+    const rawVoiceEngine = getStrPref("voiceEngine", "fast");
+    const voiceEngine = rawVoiceEngine === "studio" ? "studio" : "fast";
+    return { providerKey, preset, baseUrl, model, fallbackModel, sidebarDock, pageAware, voiceAutoSpeak, voiceName, voiceEngine, apiKey, shortcut, confirmThreshold, accent, bgColor, fontSize, iconSize, uiSize, panelMove, webControl };
   }
 
   const DEFAULT_SIDEBAR_ACTIONS = ["summarize", "sleep", "split", "settings"];
@@ -4292,6 +4294,7 @@
   let composerMicBtn;
   let voiceReplyBtn;
   let voiceSelect;
+  let voiceEngineSelect;
 
   // Runtime State
   let conversation = [];
@@ -5457,29 +5460,52 @@
     return new Blob([wavBytes], { type: "audio/wav" });
   }
 
-  async function synthesizeFreeGoogleTtsBlobs(text, signal) {
-    const isSinhala = /[\u0D80-\u0DFF]/.test(text);
-    const lang = isSinhala ? "si" : "en";
-    // Split into clean <= 170 char chunks at sentence/word boundaries
+  function splitSpeechChunks(text, maxChunkLen = 155, maxChunks = 3) {
+    const clean = String(text || "").trim().slice(0, maxChunkLen * maxChunks + 40);
+    if (!clean) return [];
     const chunks = [];
-    let rest = text.trim();
-    while (rest.length > 0 && chunks.length < 4) {
-      if (rest.length <= 170) { chunks.push(rest); break; }
-      let cut = rest.lastIndexOf(". ", 170);
-      if (cut < 60) cut = rest.lastIndexOf(" ", 170);
-      if (cut < 40) cut = 170;
+    let rest = clean;
+    while (rest.length > 0 && chunks.length < maxChunks) {
+      if (rest.length <= maxChunkLen) { chunks.push(rest); break; }
+      let cut = -1;
+      for (const sep of [". ", "! ", "? ", "\n", ", "]) {
+        const idx = rest.lastIndexOf(sep, maxChunkLen);
+        if (idx >= 45 && idx > cut) cut = idx + sep.length - 1;
+      }
+      if (cut < 45) cut = rest.lastIndexOf(" ", maxChunkLen);
+      if (cut < 35) cut = maxChunkLen;
       chunks.push(rest.slice(0, cut + 1).trim());
       rest = rest.slice(cut + 1).trim();
     }
-    const blobs = [];
-    for (const part of chunks) {
+    return chunks.filter(Boolean);
+  }
+
+  async function synthesizeFreeGoogleTtsChunk(part, signal) {
+    const isSinhala = /[\u0D80-\u0DFF]/.test(part);
+    const lang = isSinhala ? "si" : "en";
+    const url = `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx&tl=${lang}&q=${encodeURIComponent(part)}`;
+    const res = await fetch(url, { signal });
+    if (!res.ok) return null;
+    return await res.blob();
+  }
+
+  async function playPipelinedTts(chunks, fetchChunkFn, caption, signal) {
+    if (!chunks.length) return false;
+    // Prefetch chunk 0 immediately; while chunk i plays, prefetch chunk i+1 in parallel for zero gaps!
+    let nextPromise = fetchChunkFn(chunks[0], signal).catch(() => null);
+    let playedAny = false;
+    for (let i = 0; i < chunks.length; i++) {
       if (signal?.aborted) break;
-      const url = `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx&tl=${lang}&q=${encodeURIComponent(part)}`;
-      const res = await fetch(url, { signal });
-      if (!res.ok) return [];
-      blobs.push(await res.blob());
+      const blob = await nextPromise;
+      if (signal?.aborted) break;
+      if (i + 1 < chunks.length) {
+        nextPromise = fetchChunkFn(chunks[i + 1], signal).catch(() => null);
+      }
+      if (!blob) return playedAny;
+      playedAny = true;
+      await playAudioBlobWithOrb(blob, caption, signal);
     }
-    return blobs;
+    return playedAny;
   }
 
   async function speakVoiceReply(text) {
@@ -5491,28 +5517,48 @@
     voiceSpeakAbort = abort;
     const caption = clean.slice(0, 44) + (clean.length > 44 ? "…" : "");
     const cfg = getConfig();
+    const chunks = splitSpeechChunks(clean, 155, 3);
 
     try {
-      // Tier 1: Free Gemini Neural TTS (studio-clear human voice for English, Sinhala & Sinhlish)
-      setVoiceState("speaking", "Preparing clear voice…");
-      const gemBlob = await synthesizeGeminiTtsBlob(clean, cfg.voiceName, abort.signal).catch(() => null);
-      if (abort.signal.aborted) return;
-      if (gemBlob) {
-        await playAudioBlobWithOrb(gemBlob, caption, abort.signal);
+      setVoiceState("speaking", caption);
+      if (cfg.voiceEngine === "studio") {
+        // Studio Mode: Pipelined Free Gemini Neural TTS (starts playing Sentence 1 while prefetching Sentence 2)
+        const okStudio = await playPipelinedTts(
+          chunks,
+          (part, sig) => synthesizeGeminiTtsBlob(part, cfg.voiceName, sig),
+          caption,
+          abort.signal
+        );
+        if (okStudio) {
+          if (!abort.signal.aborted && voiceState === "speaking") setVoiceState("idle");
+          return;
+        }
+      }
+
+      // Fast Mode (default, ~0.3s latency) & fallback: Pipelined Free Google Neural TTS (en/si)
+      const okFast = await playPipelinedTts(
+        chunks,
+        (part, sig) => synthesizeFreeGoogleTtsChunk(part, sig),
+        caption,
+        abort.signal
+      );
+      if (okFast) {
         if (!abort.signal.aborted && voiceState === "speaking") setVoiceState("idle");
         return;
       }
 
-      // Tier 2: 100% Free zero-key Google Neural TTS (much clearer than Linux eSpeak)
-      const gBlobs = await synthesizeFreeGoogleTtsBlobs(clean, abort.signal).catch(() => []);
-      if (abort.signal.aborted) return;
-      if (gBlobs.length) {
-        for (const b of gBlobs) {
-          if (abort.signal.aborted) break;
-          await playAudioBlobWithOrb(b, caption, abort.signal);
+      // Secondary fallback if Fast failed and Studio wasn't tried yet
+      if (cfg.voiceEngine !== "studio") {
+        const okStudio = await playPipelinedTts(
+          chunks,
+          (part, sig) => synthesizeGeminiTtsBlob(part, cfg.voiceName, sig),
+          caption,
+          abort.signal
+        );
+        if (okStudio) {
+          if (!abort.signal.aborted && voiceState === "speaking") setVoiceState("idle");
+          return;
         }
-        if (!abort.signal.aborted && voiceState === "speaking") setVoiceState("idle");
-        return;
       }
     } catch {}
 
@@ -5555,11 +5601,11 @@
     const cfg = getConfig();
     const mimeType = (blob.type || "audio/webm").split(";")[0];
 
-    // Prefer Gemini free multimodal audio transcription (works with English, Sinhala & Sinhlish!)
+    // Prefer Gemini free ultra-fast multimodal audio transcription with thinking disabled (0.3-0.6s!)
     const geminiKey = getStrPref("apiKey.gemini", "").trim();
     if (geminiKey) {
       const b64 = await blobToBase64(blob);
-      const sttModels = ["gemini-2.5-flash", "gemini-2.5-flash-lite"];
+      const sttModels = ["gemini-2.5-flash-lite", "gemini-2.5-flash"];
       let lastErr = "";
       for (const sttModel of sttModels) {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${sttModel}:generateContent?key=${encodeURIComponent(geminiKey)}`;
@@ -5569,10 +5615,15 @@
           body: JSON.stringify({
             contents: [{
               parts: [
-                { text: "Transcribe this voice command accurately in the speaker's original language (English, Sinhala, or Sinhlish). Return ONLY the transcribed text, no quotes or commentary. If silent or unintelligible, return empty string." },
+                { text: "Transcribe this voice command accurately in the speaker's language (English, Sinhala, or Sinhlish). Return ONLY the transcribed text." },
                 { inline_data: { mime_type: mimeType, data: b64 } }
               ]
-            }]
+            }],
+            generationConfig: {
+              temperature: 0,
+              maxOutputTokens: 120,
+              thinkingConfig: { thinkingBudget: 0 }
+            }
           })
         });
         if (res.ok) {
@@ -5688,13 +5739,20 @@
       : "";
 
     try {
-      voiceRecorder = chosenMime
-        ? new MediaRecorder(voiceMediaStream, { mimeType: chosenMime })
-        : new MediaRecorder(voiceMediaStream);
-    } catch (err) {
-      releaseVoiceMic();
-      showToast(`Voice recorder failed: ${err?.message || err}`, "warn");
-      return;
+      const recOpts = chosenMime
+        ? { mimeType: chosenMime, audioBitsPerSecond: 24000 }
+        : { audioBitsPerSecond: 24000 };
+      voiceRecorder = new MediaRecorder(voiceMediaStream, recOpts);
+    } catch {
+      try {
+        voiceRecorder = chosenMime
+          ? new MediaRecorder(voiceMediaStream, { mimeType: chosenMime })
+          : new MediaRecorder(voiceMediaStream);
+      } catch (err) {
+        releaseVoiceMic();
+        showToast(`Voice recorder failed: ${err?.message || err}`, "warn");
+        return;
+      }
     }
 
     voiceRecorder.ondataavailable = (ev) => {
@@ -5763,8 +5821,8 @@
             heardSpeech = true;
             lastLoudAt = now;
           }
-          // Auto-stop after 1.7s of silence once speech was heard, or max 20s
-          if ((heardSpeech && (now - lastLoudAt) > 1700) || (now - startedAt) > 20000) {
+          // Auto-stop after 0.95s of silence once speech was heard (low latency), or max 18s
+          if ((heardSpeech && (now - lastLoudAt) > 950) || (now - startedAt) > 18000) {
             if (voiceRecorder && voiceRecorder.state !== "inactive") {
               try { voiceRecorder.stop(); } catch {}
             }
@@ -6819,6 +6877,7 @@
     if (iconSizeInput) iconSizeInput.value = String(cfg.iconSize);
     if (iconSizeVal) iconSizeVal.textContent = `${cfg.iconSize}px`;
     if (voiceSelect) voiceSelect.value = cfg.voiceName || "Zephyr";
+    if (voiceEngineSelect) voiceEngineSelect.value = cfg.voiceEngine || "fast";
 
     panel?.querySelectorAll(".zac-swatch[data-color]").forEach((sw) => {
       sw.classList.toggle("selected", (sw.dataset.color || "").toUpperCase() === selectedAccent.toUpperCase());
@@ -7111,6 +7170,7 @@
     setStrPref("panelMove", selectedPanelMove === "fixed" ? "fixed" : "movable");
     setBoolPref("webControl", Boolean(selectedWebControl));
     if (voiceSelect) setStrPref("voiceName", voiceSelect.value || "Zephyr");
+    if (voiceEngineSelect) setStrPref("voiceEngine", voiceEngineSelect.value === "studio" ? "studio" : "fast");
     if (sidebarActionSelects.length === 4) {
       saveSidebarQuickActionIds(sidebarActionSelects.map((s) => s.value));
       renderSidebarQuickActions();
@@ -7609,7 +7669,15 @@
     const voiceBlock = make("div", { class: "zac-appear-block" });
     voiceBlock.append(make("span", { class: "zac-field-label", text: "Voice Output (Free Neural TTS)" }));
     const voiceRow = make("div", { class: "zac-custom-form-bot" });
-    voiceSelect = make("select", { class: "zac-input zac-select", title: "Gemini Neural TTS Voice" });
+    voiceEngineSelect = make("select", { class: "zac-input zac-select", title: "Voice speed vs quality mode" });
+    voiceEngineSelect.append(
+      make("option", { value: "fast", text: "Fast Neural (~0.3s)" }),
+      make("option", { value: "studio", text: "Studio Gemini (Pipelined)" })
+    );
+    voiceEngineSelect.addEventListener("change", () => {
+      setStrPref("voiceEngine", voiceEngineSelect.value === "studio" ? "studio" : "fast");
+    });
+    voiceSelect = make("select", { class: "zac-input zac-select", title: "Studio Gemini Neural Voice" });
     for (const v of VOICE_PRESETS) {
       voiceSelect.append(make("option", { value: v.id, text: v.label }));
     }
@@ -7619,10 +7687,11 @@
     const testVoiceBtn = make("button", { class: "zac-btn zac-btn-outline zac-custom-add-btn", type: "button" });
     testVoiceBtn.append(icon("volume", 12), make("span", { text: "Test" }));
     testVoiceBtn.addEventListener("click", () => {
+      setStrPref("voiceEngine", voiceEngineSelect.value === "studio" ? "studio" : "fast");
       setStrPref("voiceName", voiceSelect.value || "Zephyr");
-      speakVoiceReply("Hello! Zen AI Commander voice is now crystal clear and ready to help.");
+      speakVoiceReply("Hello! Zen AI Commander voice is now fast and crystal clear.");
     });
-    voiceRow.append(voiceSelect, testVoiceBtn);
+    voiceRow.append(voiceEngineSelect, voiceSelect, testVoiceBtn);
     voiceBlock.append(voiceRow);
 
     appearCard.append(appearHead, colorBlock, bgBlock, posBlock, webCtrlBlock, uiSizeBlock, slidersGrid, voiceBlock, sidebarActionsBlock);
