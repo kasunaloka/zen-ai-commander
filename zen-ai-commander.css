@@ -50,10 +50,10 @@
 }
 
 /* Strip Firefox/Zen Chrome native OS button, input, select & textarea styling */
-#zac-panel button,
-#zac-panel input:not([type="color"]):not([type="range"]),
-#zac-panel select,
-#zac-panel textarea {
+:is(#zac-panel, #zac-sidebar-host) button,
+:is(#zac-panel, #zac-sidebar-host) input:not([type="color"]):not([type="range"]),
+:is(#zac-panel, #zac-sidebar-host) select,
+:is(#zac-panel, #zac-sidebar-host) textarea {
   appearance: none !important;
   -moz-appearance: none !important;
   box-sizing: border-box;
@@ -65,12 +65,12 @@
   outline: none;
 }
 
-#zac-panel button::-moz-focus-inner {
+:is(#zac-panel, #zac-sidebar-host) button::-moz-focus-inner {
   border: 0;
   padding: 0;
 }
 
-#zac-panel .zac-shell svg {
+:is(#zac-panel, #zac-sidebar-host) .zac-shell svg {
   transform: scale(var(--zac-icon-scale, 1));
   transform-origin: center;
   flex-shrink: 0;
@@ -224,7 +224,7 @@
 }
 
 /* Subtle Status Pill */
-#zac-panel button.zac-live-pill {
+:is(#zac-panel, #zac-sidebar-host) button.zac-live-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -243,7 +243,7 @@
   transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 
-#zac-panel button.zac-live-pill:hover {
+:is(#zac-panel, #zac-sidebar-host) button.zac-live-pill:hover {
   background: var(--zac-card-hover);
   border-color: var(--zac-border-strong);
   color: var(--zac-text);
@@ -274,7 +274,7 @@
   flex-shrink: 0;
 }
 
-#zac-panel button.zac-new-chat-btn {
+:is(#zac-panel, #zac-sidebar-host) button.zac-new-chat-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -292,17 +292,17 @@
   transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
 }
 
-#zac-panel button.zac-new-chat-btn:hover {
+:is(#zac-panel, #zac-sidebar-host) button.zac-new-chat-btn:hover {
   background: var(--zac-card-hover);
   border-color: color-mix(in srgb, var(--zac-accent) 45%, var(--zac-border-strong));
   color: var(--zac-text);
 }
 
-#zac-panel button.zac-new-chat-btn:active {
+:is(#zac-panel, #zac-sidebar-host) button.zac-new-chat-btn:active {
   transform: scale(0.95);
 }
 
-#zac-panel button.zac-icon-btn {
+:is(#zac-panel, #zac-sidebar-host) button.zac-icon-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -317,17 +317,17 @@
   transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
 }
 
-#zac-panel button.zac-icon-btn:hover {
+:is(#zac-panel, #zac-sidebar-host) button.zac-icon-btn:hover {
   background: var(--zac-card-hover);
   border-color: var(--zac-border-strong);
   color: var(--zac-text);
 }
 
-#zac-panel button.zac-icon-btn:active {
+:is(#zac-panel, #zac-sidebar-host) button.zac-icon-btn:active {
   transform: scale(0.93);
 }
 
-#zac-panel button.zac-icon-btn.zac-icon-btn-active {
+:is(#zac-panel, #zac-sidebar-host) button.zac-icon-btn.zac-icon-btn-active {
   background: color-mix(in srgb, var(--zac-accent) 18%, var(--zac-card-elev));
   border-color: color-mix(in srgb, var(--zac-accent) 48%, var(--zac-border-strong));
   color: var(--zac-accent);
@@ -403,7 +403,7 @@
   max-width: 520px;
 }
 
-#zac-panel button.zac-quick-pill {
+:is(#zac-panel, #zac-sidebar-host) button.zac-quick-pill {
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -419,18 +419,18 @@
   transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 
-#zac-panel button.zac-quick-pill svg {
+:is(#zac-panel, #zac-sidebar-host) button.zac-quick-pill svg {
   color: var(--zac-muted);
   transition: color 0.14s ease;
 }
 
-#zac-panel button.zac-quick-pill:hover {
+:is(#zac-panel, #zac-sidebar-host) button.zac-quick-pill:hover {
   background: var(--zac-card-hover);
   border-color: color-mix(in srgb, var(--zac-accent) 50%, var(--zac-border-strong));
   color: var(--zac-text);
 }
 
-#zac-panel button.zac-quick-pill:hover svg {
+:is(#zac-panel, #zac-sidebar-host) button.zac-quick-pill:hover svg {
   color: var(--zac-accent);
 }
 
@@ -476,7 +476,7 @@
   flex-shrink: 0;
 }
 
-#zac-panel button.zac-mini-pill {
+:is(#zac-panel, #zac-sidebar-host) button.zac-mini-pill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -493,7 +493,7 @@
   transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
 }
 
-#zac-panel button.zac-mini-pill:hover {
+:is(#zac-panel, #zac-sidebar-host) button.zac-mini-pill:hover {
   background: var(--zac-accent);
   border-color: var(--zac-accent);
   color: var(--zac-accent-fg);
@@ -528,7 +528,7 @@
   gap: 2px;
 }
 
-#zac-panel button.zac-recent-item {
+:is(#zac-panel, #zac-sidebar-host) button.zac-recent-item {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -544,11 +544,11 @@
   transition: background-color 0.12s ease, color 0.12s ease;
 }
 
-#zac-panel button.zac-recent-item svg {
+:is(#zac-panel, #zac-sidebar-host) button.zac-recent-item svg {
   color: var(--zac-muted);
 }
 
-#zac-panel button.zac-recent-item:hover {
+:is(#zac-panel, #zac-sidebar-host) button.zac-recent-item:hover {
   background: var(--zac-card-elev);
   color: var(--zac-text);
 }
@@ -588,7 +588,7 @@
   max-height: 62vh;
 }
 
-#zac-panel button.zac-scroll-fab {
+:is(#zac-panel, #zac-sidebar-host) button.zac-scroll-fab {
   position: absolute;
   bottom: 12px;
   right: 16px;
@@ -608,7 +608,7 @@
   transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 
-#zac-panel button.zac-scroll-fab:hover {
+:is(#zac-panel, #zac-sidebar-host) button.zac-scroll-fab:hover {
   background: var(--zac-accent);
   border-color: var(--zac-accent);
   color: var(--zac-accent-fg);
@@ -666,7 +666,7 @@
   opacity: 1;
 }
 
-#zac-panel button.zac-mini-icon-btn {
+:is(#zac-panel, #zac-sidebar-host) button.zac-mini-icon-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -681,7 +681,7 @@
   transition: background-color 0.12s ease, color 0.12s ease;
 }
 
-#zac-panel button.zac-mini-icon-btn:hover {
+:is(#zac-panel, #zac-sidebar-host) button.zac-mini-icon-btn:hover {
   background: var(--zac-card-elev);
   color: var(--zac-text);
 }
@@ -774,7 +774,7 @@
   gap: 6px;
 }
 
-#zac-panel button.zac-step-trigger {
+:is(#zac-panel, #zac-sidebar-host) button.zac-step-trigger {
   flex: 0 1 auto;
   min-width: 0;
   display: inline-flex;
@@ -793,7 +793,7 @@
   transition: background-color 0.14s ease, color 0.14s ease;
 }
 
-#zac-panel button.zac-step-trigger:hover {
+:is(#zac-panel, #zac-sidebar-host) button.zac-step-trigger:hover {
   background: var(--zac-card-elev);
   color: var(--zac-text);
 }
@@ -846,7 +846,7 @@
   flex-shrink: 0;
 }
 
-#zac-panel button.zac-undo-btn {
+:is(#zac-panel, #zac-sidebar-host) button.zac-undo-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -862,13 +862,13 @@
   transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
 }
 
-#zac-panel button.zac-undo-btn:hover:not(:disabled) {
+:is(#zac-panel, #zac-sidebar-host) button.zac-undo-btn:hover:not(:disabled) {
   background: var(--zac-accent);
   border-color: var(--zac-accent);
   color: var(--zac-accent-fg);
 }
 
-#zac-panel button.zac-undo-btn:disabled {
+:is(#zac-panel, #zac-sidebar-host) button.zac-undo-btn:disabled {
   opacity: 0.5;
   cursor: default;
 }
@@ -1073,7 +1073,7 @@
   gap: 6px;
 }
 
-#zac-panel button.zac-source-pill {
+:is(#zac-panel, #zac-sidebar-host) button.zac-source-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -1088,12 +1088,12 @@
   transition: background-color 0.14s ease, border-color 0.14s ease;
 }
 
-#zac-panel button.zac-source-pill:hover {
+:is(#zac-panel, #zac-sidebar-host) button.zac-source-pill:hover {
   border-color: color-mix(in srgb, var(--zac-accent) 50%, var(--zac-border-strong));
   background: var(--zac-card-hover);
 }
 
-#zac-panel button.zac-source-pill svg {
+:is(#zac-panel, #zac-sidebar-host) button.zac-source-pill svg {
   color: var(--zac-muted);
 }
 
@@ -1117,7 +1117,7 @@
   padding-top: 2px;
 }
 
-#zac-panel button.zac-ghost-btn {
+:is(#zac-panel, #zac-sidebar-host) button.zac-ghost-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -1133,7 +1133,7 @@
   transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
 }
 
-#zac-panel button.zac-ghost-btn:hover {
+:is(#zac-panel, #zac-sidebar-host) button.zac-ghost-btn:hover {
   background: var(--zac-card-elev);
   border-color: var(--zac-text-soft);
   color: var(--zac-text);
@@ -1339,7 +1339,7 @@
   color: var(--zac-muted);
 }
 
-#zac-panel button.zac-pop-item {
+:is(#zac-panel, #zac-sidebar-host) button.zac-pop-item {
   flex-shrink: 0 !important;
   display: flex;
   align-items: center;
@@ -1358,7 +1358,7 @@
   transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 
-#zac-panel button.zac-pop-item.active {
+:is(#zac-panel, #zac-sidebar-host) button.zac-pop-item.active {
   background: color-mix(in srgb, var(--zac-accent) 13%, var(--zac-card-hover));
   border-color: color-mix(in srgb, var(--zac-accent) 32%, var(--zac-border));
   color: var(--zac-text);
@@ -1385,7 +1385,7 @@
   flex-shrink: 0;
 }
 
-#zac-panel button.zac-pop-item.active .zac-pop-icon {
+:is(#zac-panel, #zac-sidebar-host) button.zac-pop-item.active .zac-pop-icon {
   background: color-mix(in srgb, var(--zac-accent) 16%, var(--zac-card));
   border-color: color-mix(in srgb, var(--zac-accent) 36%, var(--zac-border));
 }
@@ -1426,7 +1426,7 @@
   flex-shrink: 0;
 }
 
-#zac-panel button.zac-pop-item.active .zac-pop-badge {
+:is(#zac-panel, #zac-sidebar-host) button.zac-pop-item.active .zac-pop-badge {
   background: color-mix(in srgb, var(--zac-accent) 16%, var(--zac-card));
   border-color: color-mix(in srgb, var(--zac-accent) 35%, var(--zac-border));
   color: var(--zac-text);
@@ -1437,7 +1437,7 @@
   flex-shrink: 0;
 }
 
-#zac-panel button.zac-pop-footer {
+:is(#zac-panel, #zac-sidebar-host) button.zac-pop-footer {
   flex-shrink: 0 !important;
   display: flex;
   align-items: center;
@@ -1456,7 +1456,7 @@
   transition: background-color 0.12s ease, color 0.12s ease;
 }
 
-#zac-panel button.zac-pop-footer:hover {
+:is(#zac-panel, #zac-sidebar-host) button.zac-pop-footer:hover {
   color: var(--zac-text);
   background: var(--zac-card-hover);
 }
@@ -1506,7 +1506,7 @@
   white-space: nowrap;
 }
 
-#zac-panel button.zac-chip-rm {
+:is(#zac-panel, #zac-sidebar-host) button.zac-chip-rm {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1520,15 +1520,15 @@
   cursor: pointer;
 }
 
-#zac-panel button.zac-chip-rm:hover {
+:is(#zac-panel, #zac-sidebar-host) button.zac-chip-rm:hover {
   background: var(--zac-card-hover);
   color: var(--zac-text);
 }
 
-#zac-panel textarea.zac-textarea,
-#zac-panel textarea.zac-textarea:focus,
-#zac-panel textarea.zac-textarea:focus-visible,
-#zac-panel textarea.zac-textarea:-moz-focusring {
+:is(#zac-panel, #zac-sidebar-host) textarea.zac-textarea,
+:is(#zac-panel, #zac-sidebar-host) textarea.zac-textarea:focus,
+:is(#zac-panel, #zac-sidebar-host) textarea.zac-textarea:focus-visible,
+:is(#zac-panel, #zac-sidebar-host) textarea.zac-textarea:-moz-focusring {
   width: 100%;
   min-height: 38px;
   max-height: 130px;
@@ -1546,7 +1546,7 @@
   resize: none;
 }
 
-#zac-panel textarea.zac-textarea::placeholder {
+:is(#zac-panel, #zac-sidebar-host) textarea.zac-textarea::placeholder {
   color: var(--zac-muted);
 }
 
@@ -1565,13 +1565,14 @@
   min-width: 0;
 }
 
-#zac-panel button.zac-tool-pill {
+:is(#zac-panel, #zac-sidebar-host) button.zac-tool-pill {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 28px;
   height: 28px;
   padding: 0;
+  flex-shrink: 0;
   border-radius: 999px;
   border: 1px solid var(--zac-border);
   background: var(--zac-card);
@@ -1580,13 +1581,23 @@
   transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
 }
 
-#zac-panel button.zac-tool-pill:hover {
+:is(#zac-panel, #zac-sidebar-host) button.zac-tool-pill.zac-page-aware-btn {
+  width: auto;
+  min-width: max-content;
+  padding: 0 10px;
+  gap: 5px;
+  font-size: 0.84em;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+:is(#zac-panel, #zac-sidebar-host) button.zac-tool-pill:hover {
   border-color: var(--zac-border-strong);
   color: var(--zac-text);
   background: var(--zac-card-hover);
 }
 
-#zac-panel button.zac-model-trigger {
+:is(#zac-panel, #zac-sidebar-host) button.zac-model-trigger {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -1602,7 +1613,7 @@
   transition: border-color 0.14s ease, background-color 0.14s ease;
 }
 
-#zac-panel button.zac-model-trigger:hover {
+:is(#zac-panel, #zac-sidebar-host) button.zac-model-trigger:hover {
   border-color: var(--zac-border-strong);
   background: var(--zac-card-hover);
 }
@@ -1642,7 +1653,7 @@
 .zac-context-pill[data-level="high"] { color: var(--zac-err); }
 
 /* Circular Accent Send Button */
-#zac-panel button.zac-send-btn {
+:is(#zac-panel, #zac-sidebar-host) button.zac-send-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1658,15 +1669,15 @@
   transition: filter 0.14s ease, transform 0.1s ease;
 }
 
-#zac-panel button.zac-send-btn:hover {
+:is(#zac-panel, #zac-sidebar-host) button.zac-send-btn:hover {
   filter: brightness(1.08);
 }
 
-#zac-panel button.zac-send-btn:active {
+:is(#zac-panel, #zac-sidebar-host) button.zac-send-btn:active {
   transform: scale(0.94);
 }
 
-#zac-panel button.zac-send-btn.zac-send-stop {
+:is(#zac-panel, #zac-sidebar-host) button.zac-send-btn.zac-send-stop {
   background: var(--zac-err);
   color: #111111;
 }
@@ -1718,8 +1729,8 @@
 }
 
 /* Full-Pill Inputs & Selects */
-#zac-panel input.zac-input,
-#zac-panel select.zac-input {
+:is(#zac-panel, #zac-sidebar-host) input.zac-input,
+:is(#zac-panel, #zac-sidebar-host) select.zac-input {
   width: 100%;
   height: 35px;
   padding: 0 14px;
@@ -1732,13 +1743,13 @@
   transition: border-color 0.14s ease, background-color 0.14s ease;
 }
 
-#zac-panel input.zac-input::placeholder {
+:is(#zac-panel, #zac-sidebar-host) input.zac-input::placeholder {
   color: var(--zac-muted) !important;
   opacity: 1 !important;
 }
 
-#zac-panel input.zac-input:focus,
-#zac-panel select.zac-input:focus {
+:is(#zac-panel, #zac-sidebar-host) input.zac-input:focus,
+:is(#zac-panel, #zac-sidebar-host) select.zac-input:focus {
   border-color: color-mix(in srgb, var(--zac-accent) 60%, var(--zac-border-strong)) !important;
   background: var(--zac-card-hover) !important;
   background-color: var(--zac-card-hover) !important;
@@ -1750,11 +1761,11 @@
   align-items: center;
 }
 
-#zac-panel input.zac-key-input {
+:is(#zac-panel, #zac-sidebar-host) input.zac-key-input {
   padding-inline-end: 38px;
 }
 
-#zac-panel button.zac-key-toggle {
+:is(#zac-panel, #zac-sidebar-host) button.zac-key-toggle {
   position: absolute;
   right: 5px;
   display: inline-flex;
@@ -1770,7 +1781,7 @@
   cursor: pointer;
 }
 
-#zac-panel button.zac-key-toggle:hover {
+:is(#zac-panel, #zac-sidebar-host) button.zac-key-toggle:hover {
   background: var(--zac-card);
   color: var(--zac-text);
 }
@@ -1810,7 +1821,7 @@
   background: var(--zac-card-elev);
 }
 
-#zac-panel input.zac-model-search {
+:is(#zac-panel, #zac-sidebar-host) input.zac-model-search {
   height: 31px;
   font-size: 0.88em;
 }
@@ -1822,7 +1833,7 @@
   flex-wrap: wrap;
 }
 
-#zac-panel button.zac-model-filter-pill {
+:is(#zac-panel, #zac-sidebar-host) button.zac-model-filter-pill {
   height: 23px;
   padding: 0 10px;
   border-radius: 999px;
@@ -1835,12 +1846,12 @@
   transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
 }
 
-#zac-panel button.zac-model-filter-pill:hover {
+:is(#zac-panel, #zac-sidebar-host) button.zac-model-filter-pill:hover {
   color: var(--zac-text);
   border-color: var(--zac-border-strong);
 }
 
-#zac-panel button.zac-model-filter-pill.active {
+:is(#zac-panel, #zac-sidebar-host) button.zac-model-filter-pill.active {
   background: var(--zac-accent);
   border-color: var(--zac-accent);
   color: var(--zac-accent-fg);
@@ -1859,7 +1870,7 @@
   scrollbar-color: var(--zac-border-strong) transparent;
 }
 
-#zac-panel button.zac-model-dd-item {
+:is(#zac-panel, #zac-sidebar-host) button.zac-model-dd-item {
   flex-shrink: 0 !important;
   display: flex;
   align-items: center;
@@ -1878,12 +1889,12 @@
   transition: background-color 0.1s ease, border-color 0.1s ease, color 0.1s ease;
 }
 
-#zac-panel button.zac-model-dd-item:hover {
+:is(#zac-panel, #zac-sidebar-host) button.zac-model-dd-item:hover {
   background: var(--zac-card-hover);
   color: var(--zac-text);
 }
 
-#zac-panel button.zac-model-dd-item.active {
+:is(#zac-panel, #zac-sidebar-host) button.zac-model-dd-item.active {
   background: color-mix(in srgb, var(--zac-accent) 14%, var(--zac-card-hover));
   border-color: color-mix(in srgb, var(--zac-accent) 34%, var(--zac-border));
   color: var(--zac-text);
@@ -2018,7 +2029,7 @@
   flex-wrap: wrap;
 }
 
-#zac-panel button.zac-swatch {
+:is(#zac-panel, #zac-sidebar-host) button.zac-swatch {
   width: 24px;
   height: 24px;
   padding: 0;
@@ -2029,15 +2040,15 @@
   transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease;
 }
 
-#zac-panel button.zac-swatch.zac-swatch-bg {
+:is(#zac-panel, #zac-sidebar-host) button.zac-swatch.zac-swatch-bg {
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18), 0 0 0 1px var(--zac-border-strong);
 }
 
-#zac-panel button.zac-swatch:hover {
+:is(#zac-panel, #zac-sidebar-host) button.zac-swatch:hover {
   transform: scale(1.14);
 }
 
-#zac-panel button.zac-swatch.selected {
+:is(#zac-panel, #zac-sidebar-host) button.zac-swatch.selected {
   border-color: var(--zac-card);
   box-shadow: 0 0 0 2px var(--zac-text);
 }
@@ -2088,7 +2099,7 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-#zac-panel button.zac-seg-btn {
+:is(#zac-panel, #zac-sidebar-host) button.zac-seg-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2106,11 +2117,11 @@
   transition: background-color 0.14s ease, color 0.14s ease;
 }
 
-#zac-panel button.zac-seg-btn:hover {
+:is(#zac-panel, #zac-sidebar-host) button.zac-seg-btn:hover {
   color: var(--zac-text);
 }
 
-#zac-panel button.zac-seg-btn.active {
+:is(#zac-panel, #zac-sidebar-host) button.zac-seg-btn.active {
   background: var(--zac-accent);
   color: var(--zac-accent-fg);
   font-weight: 600;
@@ -2265,7 +2276,7 @@
   flex: 1 1 auto;
 }
 
-#zac-panel button.zac-custom-add-btn {
+:is(#zac-panel, #zac-sidebar-host) button.zac-custom-add-btn {
   flex-shrink: 0;
   height: 35px;
   padding: 0 14px;
@@ -2273,7 +2284,7 @@
 
 /* ---------------- Full-Pill Shared Buttons ---------------- */
 
-#zac-panel button.zac-btn {
+:is(#zac-panel, #zac-sidebar-host) button.zac-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2290,33 +2301,33 @@
   transition: background-color 0.14s ease, filter 0.14s ease;
 }
 
-#zac-panel button.zac-btn-full {
+:is(#zac-panel, #zac-sidebar-host) button.zac-btn-full {
   width: 100%;
 }
 
-#zac-panel button.zac-btn-outline:hover {
+:is(#zac-panel, #zac-sidebar-host) button.zac-btn-outline:hover {
   background: var(--zac-card-elev);
 }
 
-#zac-panel button.zac-btn-primary {
+:is(#zac-panel, #zac-sidebar-host) button.zac-btn-primary {
   border-color: var(--zac-accent);
   background: var(--zac-accent);
   color: var(--zac-accent-fg);
   font-weight: 600;
 }
 
-#zac-panel button.zac-btn-primary:hover {
+:is(#zac-panel, #zac-sidebar-host) button.zac-btn-primary:hover {
   filter: brightness(1.08);
 }
 
-#zac-panel button.zac-btn-destructive {
+:is(#zac-panel, #zac-sidebar-host) button.zac-btn-destructive {
   border-color: var(--zac-err);
   background: var(--zac-err);
   color: #111111;
   font-weight: 600;
 }
 
-#zac-panel button.zac-btn-destructive:hover {
+:is(#zac-panel, #zac-sidebar-host) button.zac-btn-destructive:hover {
   filter: brightness(1.08);
 }
 
@@ -2650,7 +2661,7 @@
 
 /* ---------------- Settings: Site Permissions & Blocklist ---------------- */
 
-#zac-panel .zac-site-chips {
+:is(#zac-panel, #zac-sidebar-host) .zac-site-chips {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
@@ -2658,7 +2669,7 @@
   align-items: center;
 }
 
-#zac-panel .zac-site-chip {
+:is(#zac-panel, #zac-sidebar-host) .zac-site-chip {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -2672,40 +2683,40 @@
   background: var(--zac-card);
 }
 
-#zac-panel .zac-site-approved {
+:is(#zac-panel, #zac-sidebar-host) .zac-site-approved {
   border-color: color-mix(in srgb, #4ade80 38%, var(--zac-border));
   background: color-mix(in srgb, #4ade80 10%, var(--zac-card));
 }
 
-#zac-panel .zac-site-blocked {
+:is(#zac-panel, #zac-sidebar-host) .zac-site-blocked {
   border-color: color-mix(in srgb, #f87171 42%, var(--zac-border));
   background: color-mix(in srgb, #f87171 10%, var(--zac-card));
 }
 
-#zac-panel .zac-site-blocked svg {
+:is(#zac-panel, #zac-sidebar-host) .zac-site-blocked svg {
   color: #f87171;
 }
 
 /* ---------------- Saved Threads, Quick Actions Grid & Done Badge ---------------- */
 
-#zac-panel .zac-recent-row {
+:is(#zac-panel, #zac-sidebar-host) .zac-recent-row {
   display: flex;
   align-items: center;
   gap: 6px;
 }
 
-#zac-panel .zac-recent-row .zac-recent-thread {
+:is(#zac-panel, #zac-sidebar-host) .zac-recent-row .zac-recent-thread {
   flex: 1;
   min-width: 0;
 }
 
-#zac-panel .zac-recent-meta {
+:is(#zac-panel, #zac-sidebar-host) .zac-recent-meta {
   font-size: 0.78em;
   color: var(--zac-muted-2);
   flex-shrink: 0;
 }
 
-#zac-panel button.zac-recent-del {
+:is(#zac-panel, #zac-sidebar-host) button.zac-recent-del {
   width: 26px;
   height: 26px;
   border-radius: 999px;
@@ -2720,18 +2731,18 @@
   transition: background 0.14s ease, color 0.14s ease;
 }
 
-#zac-panel button.zac-recent-del:hover {
+:is(#zac-panel, #zac-sidebar-host) button.zac-recent-del:hover {
   background: color-mix(in srgb, #f87171 14%, transparent);
   color: #f87171;
 }
 
-#zac-panel .zac-qa-grid {
+:is(#zac-panel, #zac-sidebar-host) .zac-qa-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 
-#zac-panel .zac-qa-select {
+:is(#zac-panel, #zac-sidebar-host) .zac-qa-select {
   height: 32px;
   font-size: 0.88em;
 }
@@ -2808,24 +2819,15 @@
 }
 
 .zac-icon-btn.active,
-.zac-tool-pill.zac-page-aware-btn.active {
+:is(#zac-panel, #zac-sidebar-host) button.zac-tool-pill.zac-page-aware-btn.active {
   color: var(--zac-accent, #8b7cff) !important;
   border-color: color-mix(in srgb, var(--zac-accent, #8b7cff) 55%, var(--zac-border-strong, rgba(255, 255, 255, 0.14))) !important;
   background: color-mix(in srgb, var(--zac-accent, #8b7cff) 14%, transparent) !important;
 }
 
-.zac-tool-pill.zac-page-aware-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 0 9px;
-  font-size: 0.85em;
-  font-weight: 500;
-}
-
 /* ---------------- Settings: Action Audit Log ---------------- */
 
-#zac-panel .zac-audit-list {
+:is(#zac-panel, #zac-sidebar-host) .zac-audit-list {
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -2834,7 +2836,7 @@
   padding-right: 2px;
 }
 
-#zac-panel .zac-audit-row {
+:is(#zac-panel, #zac-sidebar-host) .zac-audit-row {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2845,13 +2847,13 @@
   border: 1px solid var(--zac-border);
 }
 
-#zac-panel .zac-audit-time {
+:is(#zac-panel, #zac-sidebar-host) .zac-audit-time {
   color: var(--zac-muted-2);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
 
-#zac-panel .zac-audit-host {
+:is(#zac-panel, #zac-sidebar-host) .zac-audit-host {
   color: var(--zac-accent);
   font-weight: 500;
   max-width: 110px;
@@ -2861,7 +2863,7 @@
   flex-shrink: 0;
 }
 
-#zac-panel .zac-audit-msg {
+:is(#zac-panel, #zac-sidebar-host) .zac-audit-msg {
   color: var(--zac-text);
   overflow: hidden;
   text-overflow: ellipsis;

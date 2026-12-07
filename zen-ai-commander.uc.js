@@ -4783,36 +4783,41 @@
     const moveMode = overrides?.panelMove === "fixed" || overrides?.panelMove === "movable" ? overrides.panelMove : cfg.panelMove;
     const lightBg = isLightColor(bg);
 
-    panel.style.setProperty("--zac-accent", color);
-    panel.style.setProperty("--zac-accent-fg", getContrastColor(color));
-    panel.style.setProperty("--zac-card", bg);
+    const setVar = (k, v) => {
+      panel.style.setProperty(k, v);
+      shell?.style.setProperty(k, v);
+      sidebarHost?.style.setProperty(k, v);
+    };
+    setVar("--zac-accent", color);
+    setVar("--zac-accent-fg", getContrastColor(color));
+    setVar("--zac-card", bg);
     if (lightBg) {
-      panel.style.setProperty("--zac-card-elev", `color-mix(in srgb, ${bg} 93%, #000000)`);
-      panel.style.setProperty("--zac-card-hover", `color-mix(in srgb, ${bg} 87%, #000000)`);
-      panel.style.setProperty("--zac-input-bg", `color-mix(in srgb, ${bg} 91%, #000000)`);
-      panel.style.setProperty("--zac-deep", `color-mix(in srgb, ${bg} 86%, #000000)`);
-      panel.style.setProperty("--zac-text", "#121215");
-      panel.style.setProperty("--zac-text-soft", "#404048");
-      panel.style.setProperty("--zac-muted", "#6e6e7a");
-      panel.style.setProperty("--zac-border", "rgba(0, 0, 0, 0.09)");
-      panel.style.setProperty("--zac-border-strong", "rgba(0, 0, 0, 0.16)");
-      panel.style.setProperty("--zac-rim", "rgba(255, 255, 255, 0.7)");
+      setVar("--zac-card-elev", `color-mix(in srgb, ${bg} 93%, #000000)`);
+      setVar("--zac-card-hover", `color-mix(in srgb, ${bg} 87%, #000000)`);
+      setVar("--zac-input-bg", `color-mix(in srgb, ${bg} 91%, #000000)`);
+      setVar("--zac-deep", `color-mix(in srgb, ${bg} 86%, #000000)`);
+      setVar("--zac-text", "#121215");
+      setVar("--zac-text-soft", "#404048");
+      setVar("--zac-muted", "#6e6e7a");
+      setVar("--zac-border", "rgba(0, 0, 0, 0.09)");
+      setVar("--zac-border-strong", "rgba(0, 0, 0, 0.16)");
+      setVar("--zac-rim", "rgba(255, 255, 255, 0.7)");
     } else {
-      panel.style.setProperty("--zac-card-elev", `color-mix(in srgb, ${bg} 88%, #ffffff)`);
-      panel.style.setProperty("--zac-card-hover", `color-mix(in srgb, ${bg} 80%, #ffffff)`);
-      panel.style.setProperty("--zac-input-bg", `color-mix(in srgb, ${bg} 85%, #ffffff)`);
-      panel.style.setProperty("--zac-deep", `color-mix(in srgb, ${bg} 72%, #000000)`);
-      panel.style.setProperty("--zac-text", "#f3f3f5");
-      panel.style.setProperty("--zac-text-soft", "#c8c8d0");
-      panel.style.setProperty("--zac-muted", "#8a8a96");
-      panel.style.setProperty("--zac-border", "rgba(255, 255, 255, 0.08)");
-      panel.style.setProperty("--zac-border-strong", "rgba(255, 255, 255, 0.15)");
-      panel.style.setProperty("--zac-rim", "rgba(255, 255, 255, 0.06)");
+      setVar("--zac-card-elev", `color-mix(in srgb, ${bg} 88%, #ffffff)`);
+      setVar("--zac-card-hover", `color-mix(in srgb, ${bg} 80%, #ffffff)`);
+      setVar("--zac-input-bg", `color-mix(in srgb, ${bg} 85%, #ffffff)`);
+      setVar("--zac-deep", `color-mix(in srgb, ${bg} 72%, #000000)`);
+      setVar("--zac-text", "#f3f3f5");
+      setVar("--zac-text-soft", "#c8c8d0");
+      setVar("--zac-muted", "#8a8a96");
+      setVar("--zac-border", "rgba(255, 255, 255, 0.08)");
+      setVar("--zac-border-strong", "rgba(255, 255, 255, 0.15)");
+      setVar("--zac-rim", "rgba(255, 255, 255, 0.06)");
     }
-    panel.style.setProperty("--zac-font-size", `${fontSize}px`);
-    panel.style.setProperty("--zac-icon-scale", String((iconSize / 14).toFixed(3)));
-    panel.style.setProperty("--zac-panel-w", `${sizeSpec.width}px`);
-    panel.style.setProperty("--zac-panel-h", sizeSpec.maxHeight);
+    setVar("--zac-font-size", `${fontSize}px`);
+    setVar("--zac-icon-scale", String((iconSize / 14).toFixed(3)));
+    setVar("--zac-panel-w", `${sizeSpec.width}px`);
+    setVar("--zac-panel-h", sizeSpec.maxHeight);
 
     shell?.classList.toggle("zac-pos-fixed", moveMode === "fixed");
     shell?.classList.toggle("zac-theme-light", lightBg);
