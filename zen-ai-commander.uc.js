@@ -934,6 +934,7 @@
     const fallbackModel = getStrPref("fallbackModel", "").trim();
     const sidebarDock = getBoolPref("sidebarDock", false);
     const pageAware = getBoolPref("pageAware", true);
+    const voiceEnabled = getBoolPref("voiceEnabled", true);
     const voiceAutoSpeak = getBoolPref("voiceAutoSpeak", true);
     const voiceSpeakAll = getBoolPref("voiceSpeakAll", false);
     const voiceName = getStrPref("voiceName", "Zephyr") || "Zephyr";
@@ -951,7 +952,7 @@
     const showSidebarController = getBoolPref("showSidebarController", true);
     return {
       providerKey, preset, baseUrl, model, fallbackModel, sidebarDock, pageAware,
-      voiceAutoSpeak, voiceSpeakAll, voiceName, voiceEngine, voiceSilenceMs, voiceShortcut,
+      voiceEnabled, voiceAutoSpeak, voiceSpeakAll, voiceName, voiceEngine, voiceSilenceMs, voiceShortcut,
       aiPersona, responseLang, temperature, maxAgentSteps, customInstructions, showSidebarController,
       apiKey, shortcut, confirmThreshold, accent, bgColor, fontSize, iconSize, uiSize, panelMove, webControl
     };
@@ -1138,6 +1139,7 @@
         showSidebarController: cfg.showSidebarController,
         pageAware: cfg.pageAware,
         webControl: cfg.webControl,
+        voiceEnabled: cfg.voiceEnabled,
         voiceAutoSpeak: cfg.voiceAutoSpeak,
         voiceSpeakAll: cfg.voiceSpeakAll,
         voiceName: cfg.voiceName,
@@ -1171,7 +1173,7 @@
     for (const k of intKeys) {
       if (Number.isFinite(Number(s[k]))) setIntPref(k, Number(s[k]));
     }
-    const boolKeys = ["sidebarDock", "showSidebarController", "pageAware", "webControl", "voiceAutoSpeak", "voiceSpeakAll"];
+    const boolKeys = ["sidebarDock", "showSidebarController", "pageAware", "webControl", "voiceEnabled", "voiceAutoSpeak", "voiceSpeakAll"];
     for (const k of boolKeys) {
       if (typeof s[k] === "boolean") setBoolPref(k, s[k]);
     }
@@ -4691,6 +4693,7 @@
   let voiceReplyBtn;
   let voiceSelect;
   let voiceEngineSelect;
+  let voiceEnabledSelect;
   let voiceShortcutInput;
   let voiceSilenceInput;
   let voiceSilenceVal;
@@ -6173,7 +6176,17 @@
     throw new Error("Add a Gemini or OpenAI API key in Settings to enable voice transcription.");
   }
 
+  function applyVoiceVisibility(enabledOverride = null) {
+    const enabled = enabledOverride !== null ? Boolean(enabledOverride) : getConfig().voiceEnabled;
+    if (!enabled) stopVoiceAll();
+    if (fabVoiceStage) fabVoiceStage.style.display = enabled ? "" : "none";
+    if (fabMicBtn) fabMicBtn.style.display = enabled ? "" : "none";
+    if (composerMicBtn) composerMicBtn.style.display = enabled ? "" : "none";
+    if (voiceReplyBtn) voiceReplyBtn.style.display = enabled ? "" : "none";
+  }
+
   async function toggleVoiceInput() {
+    if (!getConfig().voiceEnabled) return;
     if (voiceState === "speaking") {
       stopSpeaking();
       return;
@@ -6630,6 +6643,7 @@
     bar.append(fabBtn, fabStatusWrap, fabMicBtn, fabIdleControls, busyControls);
     card.append(expandWrap, bar);
     fabWrap.append(card);
+    applyVoiceVisibility();
 
     if (mount.before && mount.before.parentNode === mount.parent) {
       mount.parent.insertBefore(fabWrap, mount.before);
@@ -7272,7 +7286,7 @@
     activeAbort = new AbortController();
     setBusy(true);
 
-    const shouldSpeak = Boolean((voiceTriggeredTurn && config.voiceAutoSpeak) || (config.voiceAutoSpeak && config.voiceSpeakAll));
+    const shouldSpeak = Boolean(config.voiceEnabled && ((voiceTriggeredTurn && config.voiceAutoSpeak) || (config.voiceAutoSpeak && config.voiceSpeakAll)));
     const isVoiceTurn = Boolean(voiceTriggeredTurn);
     voiceTriggeredTurn = false;
     activeStreamSpeaker = shouldSpeak ? createStreamingSpeaker(config) : null;
@@ -7475,6 +7489,7 @@
     if (fontSizeVal) fontSizeVal.textContent = `${cfg.fontSize}px`;
     if (iconSizeInput) iconSizeInput.value = String(cfg.iconSize);
     if (iconSizeVal) iconSizeVal.textContent = `${cfg.iconSize}px`;
+    if (voiceEnabledSelect) voiceEnabledSelect.value = cfg.voiceEnabled ? "on" : "off";
     if (voiceSelect) voiceSelect.value = cfg.voiceName || "Zephyr";
     if (voiceEngineSelect) voiceEngineSelect.value = cfg.voiceEngine || "fast";
     if (voiceShortcutInput) voiceShortcutInput.value = cfg.voiceShortcut || "Alt+Shift+V";
@@ -7805,6 +7820,11 @@
     setStrPref("uiSize", selectedUiSize || "default");
     setStrPref("panelMove", selectedPanelMove === "fixed" ? "fixed" : "movable");
     setBoolPref("webControl", Boolean(selectedWebControl));
+    if (voiceEnabledSelect) {
+      const vOn = voiceEnabledSelect.value !== "off";
+      setBoolPref("voiceEnabled", vOn);
+      applyVoiceVisibility(vOn);
+    }
     if (voiceSelect) setStrPref("voiceName", voiceSelect.value || "Zephyr");
     if (voiceEngineSelect) setStrPref("voiceEngine", voiceEngineSelect.value === "studio" ? "studio" : "fast");
     if (voiceShortcutInput) setStrPref("voiceShortcut", voiceShortcutInput.value.trim() || "Alt+Shift+V");
@@ -8569,6 +8589,18 @@
     const voiceCardHead = make("div", { class: "zac-appear-head" });
     voiceCardHead.append(make("span", { class: "zac-appear-title", text: "Voice Engine & Real-Time Orb" }));
 
+    voiceEnabledSelect = make("select", { class: "zac-input zac-select", title: "Enable or completely turn off all voice features & icons" });
+    voiceEnabledSelect.append(
+      make("option", { value: "on", text: "Enabled (Show Orb & Mic icons)" }),
+      make("option", { value: "off", text: "Off (Hide Orb, Mic & Voice icons)" })
+    );
+    voiceEnabledSelect.addEventListener("change", () => {
+      const vOn = voiceEnabledSelect.value !== "off";
+      setBoolPref("voiceEnabled", vOn);
+      applyVoiceVisibility(vOn);
+      showToast(vOn ? "Voice features enabled" : "Voice features turned off");
+    });
+
     const voiceGrid = make("div", { class: "zac-settings-grid" });
     voiceSpeakModeSelect = make("select", { class: "zac-input zac-select" });
     voiceSpeakModeSelect.append(
@@ -8591,7 +8623,7 @@
       makeField("Voice Toggle Shortcut", voiceShortcutInput),
       silBlock
     );
-    voiceCard.append(voiceCardHead, voiceBlock, voiceGrid);
+    voiceCard.append(voiceCardHead, makeField("Voice Feature", voiceEnabledSelect, true), voiceBlock, voiceGrid);
 
     // ---- Tab 3 Extra: Default Open Mode & Sidebar Controller Visibility ----
     const dockGrid = make("div", { class: "zac-settings-grid" });
@@ -8902,6 +8934,7 @@
 
     contextBadge = make("span", { class: "zac-context-pill" });
     composerLeft.append(slashBtn, mentionBtn, pageAwareBtn, composerMicBtn, voiceReplyBtn, modelSelectorBtn, contextBadge);
+    applyVoiceVisibility();
 
     sendBtn = make("button", { class: "zac-send-btn", type: "button", title: "Send (Enter)" });
     sendBtn.append(icon("arrowUp", 14));
@@ -9276,7 +9309,7 @@
         e.preventDefault();
         e.stopPropagation();
         openCommander();
-      } else if (cfg.voiceShortcut && matchesShortcut(e, cfg.voiceShortcut)) {
+      } else if (cfg.voiceEnabled && cfg.voiceShortcut && matchesShortcut(e, cfg.voiceShortcut)) {
         e.preventDefault();
         e.stopPropagation();
         toggleVoiceInput();
