@@ -3171,7 +3171,10 @@
   let fabBtn;
   let fabStatusWrap;
   let fabStatusText;
+  let fabTitleEl;
+  let fabSubEl;
   let fabPauseBtn;
+  let fabHeadActionBtn;
 
   // Runtime State
   let conversation = [];
@@ -3270,8 +3273,10 @@
       fabWrap.style.setProperty("--zac-accent-fg", getContrastColor(color));
       fabWrap.style.setProperty("--zac-card", bg);
       fabWrap.style.setProperty("--zac-card-elev", lightBg ? `color-mix(in srgb, ${bg} 93%, #000000)` : `color-mix(in srgb, ${bg} 88%, #ffffff)`);
+      fabWrap.style.setProperty("--zac-card-hover", lightBg ? `color-mix(in srgb, ${bg} 87%, #000000)` : `color-mix(in srgb, ${bg} 80%, #ffffff)`);
       fabWrap.style.setProperty("--zac-text", lightBg ? "#121215" : "#f3f3f5");
-      fabWrap.style.setProperty("--zac-border-strong", lightBg ? "rgba(0, 0, 0, 0.16)" : "rgba(255, 255, 255, 0.16)");
+      fabWrap.style.setProperty("--zac-muted", lightBg ? "#6e6e7a" : "#9494a0");
+      fabWrap.style.setProperty("--zac-border-strong", lightBg ? "rgba(0, 0, 0, 0.14)" : "rgba(255, 255, 255, 0.12)");
       fabWrap.classList.toggle("zac-fab-light", lightBg);
     }
 
@@ -3323,6 +3328,7 @@
     modelSelectorBtn.title = ready
       ? `${cfg.preset.label} · ${cfg.model} (Ctrl+M to switch)`
       : `${cfg.preset.label} · API key missing — click to configure`;
+    updateSidebarControllerIdle();
     updateContextIndicator();
   }
 
@@ -3890,14 +3896,23 @@
 
   // ---------------- Scroll & Busy Helpers ----------------
 
+  function updateSidebarControllerIdle() {
+    if (!fabWrap || isBusy) return;
+    const cfg = getConfig();
+    if (fabTitleEl) fabTitleEl.textContent = "Zen AI Commander";
+    if (fabSubEl) fabSubEl.textContent = `${cfg.model || cfg.preset.label} · ${cfg.shortcut}`;
+    if (fabStatusText) fabStatusText.textContent = "Zen AI";
+    if (fabHeadActionBtn) {
+      fabHeadActionBtn.replaceChildren(icon("plus", 12));
+      fabHeadActionBtn.title = "New Chat";
+    }
+  }
+
   function setPaused(paused) {
     isPaused = Boolean(paused) && isBusy;
     if (fabWrap) fabWrap.classList.toggle("zac-fab-paused", isPaused);
     if (fabPauseBtn) {
-      fabPauseBtn.replaceChildren(
-        icon(isPaused ? "play" : "pause", 10),
-        make("span", { text: isPaused ? "Resume" : "Pause" })
-      );
+      fabPauseBtn.replaceChildren(icon(isPaused ? "play" : "pause", 13));
       fabPauseBtn.title = isPaused ? "Resume AI automation" : "Pause & take over manually";
     }
     if (isPaused) {
@@ -3927,18 +3942,26 @@
     shell?.classList.toggle("zac-busy", busy);
     if (fabWrap) {
       fabWrap.classList.toggle("zac-fab-busy", busy);
-      if (!busy) setFabStatus("");
+      if (busy) {
+        if (fabTitleEl) fabTitleEl.textContent = (lastUserPrompt || "Zen AI working…").slice(0, 48);
+        if (fabHeadActionBtn) {
+          fabHeadActionBtn.replaceChildren(icon("close", 12));
+          fabHeadActionBtn.title = "Stop AI";
+        }
+        setFabStatus("Thinking…");
+      } else {
+        updateSidebarControllerIdle();
+      }
     }
   }
 
   function setFabStatus(label) {
-    if (!fabStatusWrap || !fabStatusText) return;
+    if (!fabWrap) return;
     if (label) {
-      fabStatusText.textContent = label;
-      fabStatusWrap.style.display = "inline-flex";
-    } else {
-      fabStatusText.textContent = "";
-      fabStatusWrap.style.display = "none";
+      if (fabSubEl) fabSubEl.textContent = label;
+      if (fabStatusText) fabStatusText.textContent = label;
+    } else if (!isBusy) {
+      updateSidebarControllerIdle();
     }
   }
 
@@ -3959,24 +3982,166 @@
     openCommander();
   }
 
-  function ensureFloatingFab() {
-    if (fabWrap && fabWrap.isConnected) return fabWrap;
-    for (const stale of document.querySelectorAll(`#${FAB_ID}`)) stale.remove?.();
-
-    const host =
+  function findZenSidebarMount() {
+    // Prefer docking directly above Zen's native YouTube/Media controller in the sidebar
+    const mediaCtrl = document.getElementById("zen-media-controls-toolbar");
+    if (mediaCtrl && mediaCtrl.parentNode) {
+      return { parent: mediaCtrl.parentNode, before: mediaCtrl, docked: true };
+    }
+    const footBtns =
+      document.getElementById("zen-sidebar-foot-buttons") ||
+      document.getElementById("zen-sidebar-bottom-buttons");
+    if (footBtns && footBtns.parentNode) {
+      return { parent: footBtns.parentNode, before: footBtns, docked: true };
+    }
+    const toolbox = document.getElementById("navigator-toolbox");
+    if (toolbox) {
+      return { parent: toolbox, before: null, docked: true };
+    }
+    const fallback =
       document.getElementById("tabbrowser-tabbox") ||
       document.getElementById("browser") ||
       document.documentElement;
-    if (!host) return null;
+    return fallback ? { parent: fallback, before: null, docked: false } : null;
+  }
 
-    fabWrap = make("div", { id: FAB_ID, class: "zac-fab" });
+  function ensureFloatingFab() {
+    const mount = findZenSidebarMount();
+    if (!mount) return null;
 
-    fabStatusWrap = make("div", { class: "zac-fab-status" });
-    fabStatusWrap.style.display = "none";
-    fabStatusText = make("span", { class: "zac-fab-status-text", text: "" });
+    if (fabWrap && fabWrap.isConnected) {
+      // If Zen's media toolbar appeared after initial boot, re-dock right above it cleanly
+      if (mount.docked && !fabWrap.classList.contains("zac-sidebar-docked")) {
+        fabWrap.classList.remove("zac-fab-floating");
+        fabWrap.classList.add("zac-sidebar-docked");
+        if (mount.before && mount.before.parentNode === mount.parent) {
+          mount.parent.insertBefore(fabWrap, mount.before);
+        } else {
+          mount.parent.append(fabWrap);
+        }
+      }
+      return fabWrap;
+    }
 
-    fabPauseBtn = make("button", { class: "zac-fab-pause", type: "button", title: "Pause & take over manually" });
-    fabPauseBtn.append(icon("pause", 10), make("span", { text: "Pause" }));
+    for (const stale of document.querySelectorAll(`#${FAB_ID}`)) stale.remove?.();
+
+    fabWrap = make("div", {
+      id: FAB_ID,
+      class: `zac-fab ${mount.docked ? "zac-sidebar-docked" : "zac-fab-floating"}`
+    });
+
+    const card = make("div", { class: "zac-sc-card" });
+
+    // ---- Expandable Controller Card (expands on hover or while AI is active, like Zen Media Controller) ----
+    const expandWrap = make("div", { class: "zac-sc-expand" });
+    const expandInner = make("div", { class: "zac-sc-expand-inner" });
+
+    const head = make("div", { class: "zac-sc-head" });
+    const meta = make("div", { class: "zac-sc-meta" });
+    fabTitleEl = make("div", { class: "zac-sc-title", text: "Zen AI Commander" });
+    fabSubEl = make("div", { class: "zac-sc-sub", text: "" });
+    meta.append(fabTitleEl, fabSubEl);
+
+    const headBtns = make("div", { class: "zac-sc-head-btns" });
+    const openPanelBtn = make("button", { class: "zac-sc-mini-btn", type: "button", title: "Open Zen AI Commander" });
+    openPanelBtn.append(icon("expand", 12));
+    openPanelBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      restoreFromFab();
+    }, { signal: instanceAbort.signal });
+
+    fabHeadActionBtn = make("button", { class: "zac-sc-mini-btn", type: "button", title: "New Chat" });
+    fabHeadActionBtn.append(icon("plus", 12));
+    fabHeadActionBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (isBusy) {
+        setPaused(false);
+        if (activeAbort) activeAbort.abort();
+      } else {
+        restoreFromFab();
+        clearConversation();
+      }
+    }, { signal: instanceAbort.signal });
+
+    headBtns.append(openPanelBtn, fabHeadActionBtn);
+    head.append(meta, headBtns);
+
+    const progressTrack = make("div", { class: "zac-sc-progress" });
+    progressTrack.append(make("div", { class: "zac-sc-progress-fill" }));
+
+    expandInner.append(head, progressTrack);
+    expandWrap.append(expandInner);
+
+    // ---- Compact Pill Control Row (always visible in Zen Sidebar, matches Zen Media Controller) ----
+    const bar = make("div", { class: "zac-sc-bar" });
+
+    fabBtn = make("button", { class: "zac-sc-brand", type: "button", title: `Zen AI Commander (${getConfig().shortcut})` });
+    fabBtn.append(icon("sparkle", 16));
+    fabBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (panel?.state === "open") minimizeToFab();
+      else restoreFromFab();
+    }, { signal: instanceAbort.signal });
+
+    fabStatusWrap = make("div", { class: "zac-sc-bar-label-wrap" });
+    fabStatusText = make("span", { class: "zac-sc-bar-label", text: "Zen AI" });
+    fabStatusWrap.append(fabStatusText);
+    fabStatusWrap.addEventListener("click", () => {
+      if (panel?.state === "open") minimizeToFab();
+      else restoreFromFab();
+    }, { signal: instanceAbort.signal });
+
+    // Idle quick-action icons (Summarize, Sleep Tabs, Split View, Settings)
+    const idleControls = make("div", { class: "zac-sc-controls zac-sc-idle-controls" });
+    const quickActions = [
+      {
+        iconName: "file",
+        title: "Summarize active tab",
+        run: () => {
+          restoreFromFab();
+          const cmd = COMMANDS.find((c) => c.id === "summarize");
+          if (cmd) executeSlashCommand(cmd, "");
+        }
+      },
+      {
+        iconName: "moon",
+        title: "Sleep all inactive tabs",
+        run: () => {
+          const cmd = COMMANDS.find((c) => c.id === "sleep");
+          if (cmd) executeSlashCommand(cmd, "");
+        }
+      },
+      {
+        iconName: "columns",
+        title: "Toggle Split View",
+        run: () => {
+          const cmd = COMMANDS.find((c) => c.id === "split");
+          if (cmd) executeSlashCommand(cmd, "");
+        }
+      },
+      {
+        iconName: "gear",
+        title: "Zen AI Settings",
+        run: () => {
+          restoreFromFab();
+          setViewMode("settings");
+        }
+      }
+    ];
+    for (const qa of quickActions) {
+      const b = make("button", { class: "zac-sc-ctrl-btn", type: "button", title: qa.title });
+      b.append(icon(qa.iconName, 13));
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        qa.run();
+      }, { signal: instanceAbort.signal });
+      idleControls.append(b);
+    }
+
+    // Active/Busy controls (Pause/Resume + Stop)
+    const busyControls = make("div", { class: "zac-sc-controls zac-sc-busy-controls" });
+    fabPauseBtn = make("button", { class: "zac-sc-ctrl-btn zac-sc-pause", type: "button", title: "Pause & take over manually" });
+    fabPauseBtn.append(icon("pause", 13));
     fabPauseBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       if (!isBusy) return;
@@ -3984,26 +4149,28 @@
       if (!isPaused) setFabStatus("Resuming…");
     }, { signal: instanceAbort.signal });
 
-    const fabStopBtn = make("button", { class: "zac-fab-stop", type: "button", title: "Stop AI" });
-    fabStopBtn.append(icon("stop", 10), make("span", { text: "Stop" }));
+    const fabStopBtn = make("button", { class: "zac-sc-ctrl-btn zac-sc-stop", type: "button", title: "Stop AI" });
+    fabStopBtn.append(icon("stop", 12));
     fabStopBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       setPaused(false);
       if (isBusy && activeAbort) activeAbort.abort();
       setFabStatus("");
     }, { signal: instanceAbort.signal });
-    fabStatusWrap.append(fabStatusText, fabPauseBtn, fabStopBtn);
 
-    fabBtn = make("button", { class: "zac-fab-btn", type: "button", title: `Zen AI Commander (${getConfig().shortcut})` });
-    fabBtn.append(icon("sparkle", 18));
-    fabBtn.addEventListener("click", () => {
-      if (panel?.state === "open") minimizeToFab();
-      else restoreFromFab();
-    }, { signal: instanceAbort.signal });
+    busyControls.append(fabPauseBtn, fabStopBtn);
 
-    fabWrap.append(fabStatusWrap, fabBtn);
-    host.append(fabWrap);
+    bar.append(fabBtn, fabStatusWrap, idleControls, busyControls);
+    card.append(expandWrap, bar);
+    fabWrap.append(card);
+
+    if (mount.before && mount.before.parentNode === mount.parent) {
+      mount.parent.insertBefore(fabWrap, mount.before);
+    } else {
+      mount.parent.append(fabWrap);
+    }
     applyThemeAccent();
+    updateSidebarControllerIdle();
     return fabWrap;
   }
 
