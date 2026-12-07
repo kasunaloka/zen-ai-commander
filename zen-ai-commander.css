@@ -2844,13 +2844,14 @@
 }
 
 #zac-sidebar-host.zac-sidebar-host {
+  position: relative;
   flex: 0 0 auto;
   min-width: 300px;
   max-width: 640px;
+  min-height: 0;
   align-self: stretch;
-  display: flex;
-  flex-direction: column;
   overflow: hidden;
+  contain: layout size;
   background: var(--zac-card, #131315);
 }
 
@@ -2860,25 +2861,34 @@
 }
 
 .zac-shell.zac-docked {
+  position: absolute !important;
+  inset: 0 !important;
   width: 100% !important;
   height: 100% !important;
-  max-height: none !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
   min-height: 0 !important;
   border-radius: 0 !important;
   border: none !important;
   box-shadow: none !important;
-  flex: 1 1 auto;
+  overflow: hidden !important;
+}
+
+.zac-shell.zac-docked .zac-stage,
+.zac-shell.zac-docked .zac-chat-view {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .zac-shell.zac-docked .zac-scroller,
 .zac-shell.zac-docked.zac-expanded .zac-scroller,
-.zac-shell.zac-docked .zac-settings {
-  max-height: none;
-}
-
+.zac-shell.zac-docked .zac-settings,
 .zac-shell.zac-docked .zac-home {
-  flex: 1 1 auto;
+  flex: 1 1 0;
+  min-height: 0;
   max-height: none;
+  overflow-y: auto;
 }
 
 .zac-shell.zac-docked .zac-drag-pill {
